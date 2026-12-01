@@ -2432,13 +2432,27 @@ export function isStageUnlocked(
   return prev ? Boolean(completedStages[prev.id]) : true;
 }
 
-export function computeStageStars(
-  scheduledDate: string,
-  todayKey = getLocalDateKey(),
-): 1 | 2 | 3 {
-  if (todayKey <= scheduledDate) return 3;
-  const late1 = addDaysToDateKey(scheduledDate, 2);
-  if (todayKey <= late1) return 2;
+export interface StageStarParams {
+  allTasksCompleted?: boolean;
+  bossPassed?: boolean;
+  onlineTargetMet?: boolean;
+  isJumpPass?: boolean;
+}
+
+/**
+ * Computes stage stars (1–3) purely from completion quality (100% tasks + Boss + online target),
+ * never penalizing learners for starting or studying on a later calendar date.
+ */
+export function computeStageStars(params: StageStarParams = {}): 1 | 2 | 3 {
+  const {
+    allTasksCompleted = true,
+    bossPassed = true,
+    onlineTargetMet = true,
+    isJumpPass = false,
+  } = params;
+
+  if (allTasksCompleted && bossPassed && onlineTargetMet) return 3;
+  if (isJumpPass || (allTasksCompleted && bossPassed) || onlineTargetMet) return 2;
   return 1;
 }
 
@@ -2447,10 +2461,27 @@ export async function completeStageAndUnlockNext(options: {
   stage: RoadmapStage;
   todayOnlineSeconds: number;
   userId?: string | null;
+  allTasksCompleted?: boolean;
+  bossPassed?: boolean;
+  isJumpPass?: boolean;
 }): Promise<UserStageRoadmapState> {
-  const { state, stage, todayOnlineSeconds, userId } = options;
+  const {
+    state,
+    stage,
+    todayOnlineSeconds,
+    userId,
+    allTasksCompleted = true,
+    bossPassed = true,
+    isJumpPass = false,
+  } = options;
   const todayKey = getLocalDateKey();
-  const stars = computeStageStars(stage.scheduledDate, todayKey);
+  const onlineTargetMet = todayOnlineSeconds >= stage.minOnlineMinutes * 60;
+  const stars = computeStageStars({
+    allTasksCompleted,
+    bossPassed,
+    onlineTargetMet,
+    isJumpPass,
+  });
   const mergedTaskIds = Array.from(
     new Set([...state.completedTaskIds, ...stage.tasks.map((t) => t.id)]),
   );

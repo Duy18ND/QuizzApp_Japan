@@ -880,12 +880,35 @@ export const StageRoadmapPage: React.FC = () => {
     updateState({ ...latest, completedTaskIds: nextTaskIds });
   };
 
+  const resolveStageStars = (stage: RoadmapStage): 0 | 1 | 2 | 3 => {
+    const rec = roadmapState.completedStages[stage.id];
+    if (!rec) return 0;
+    const allDone =
+      stage.tasks.length === 0 ||
+      stage.tasks.every((t) => roadmapState.completedTaskIds.includes(t.id));
+    const bossRec = passedBossStages[stage.id];
+    if (allDone && (!bossRec?.isJumpPass || rec.onlineMinutesSpent >= stage.minOnlineMinutes)) {
+      return 3;
+    }
+    return rec.stars;
+  };
+
   const handleCompleteStage = async (stage: RoadmapStage) => {
+    const bossRecord = passedBossStages[stage.id] ?? null;
+    const isActiveSelected = activeStage?.id === stage.id;
+    const allTasksCompleted = stage.tasks.every(
+      (t) =>
+        roadmapState.completedTaskIds.includes(t.id) ||
+        (isActiveSelected && todayAutoSkills.has(t.skill)),
+    );
     await completeStageAndUnlockNext({
       state: roadmapState,
       stage,
       todayOnlineSeconds,
       userId: user?.id,
+      allTasksCompleted,
+      bossPassed: true,
+      isJumpPass: Boolean(bossRecord?.isJumpPass),
     });
     setSyncVersion((v) => v + 1);
     setSelectedStageId(null);
@@ -1338,7 +1361,7 @@ export const StageRoadmapPage: React.FC = () => {
                       <span>⏱ ~{stage.minOnlineMinutes}p</span>
                     </div>
                     {completion ? (
-                      <span className="font-bold text-success-fg">✓ Đã xong ({completion.stars}★)</span>
+                      <span className="font-bold text-success-fg">✓ Đã xong ({resolveStageStars(stage)}★)</span>
                     ) : unlocked ? (
                       <span className="font-semibold text-primary-fg">Mở Task hôm nay →</span>
                     ) : (
@@ -1371,7 +1394,7 @@ export const StageRoadmapPage: React.FC = () => {
             const isCurrent = activeStage?.id === stage.id && !completion;
             const isTodayScheduled = stage.scheduledDate === todayKey;
             const isOverdue = !completion && stage.scheduledDate < todayKey;
-            const stars = completion?.stars ?? 0;
+            const stars = resolveStageStars(stage);
 
             return (
               <div
@@ -1585,7 +1608,7 @@ export const StageRoadmapPage: React.FC = () => {
               {roadmapState.completedStages[selectedStage.id] ? (
                 <Badge tone="success" className="px-3 py-1.5 text-xs">
                   <CheckCircle2 className="size-4" aria-hidden />
-                  Đã hoàn thành ({roadmapState.completedStages[selectedStage.id].stars}★)
+                  Đã hoàn thành ({resolveStageStars(selectedStage)}★)
                 </Badge>
               ) : (
                 (() => {
@@ -1737,13 +1760,14 @@ export const StageRoadmapPage: React.FC = () => {
                 }
 
                 // Short, crisp task title & 1-line subtitle (keeps custom user titles intact)
+                const taskPace = getPaceWorkload(selectedStage.minOnlineMinutes);
                 const compactTitle =
                   roadmapState.activeMode === 'custom'
                     ? task.title
                     : sessionModeTarget === 'vocab'
                       ? 'Từ vựng (Lật thẻ)'
                       : sessionModeTarget === 'kanji'
-                        ? '5 chữ Kanji'
+                        ? `${taskPace.kanjiCount} chữ Kanji`
                         : sessionModeTarget === 'briefing'
                           ? 'Ngữ pháp bài học'
                           : sessionModeTarget === 'reading'
@@ -1753,7 +1777,7 @@ export const StageRoadmapPage: React.FC = () => {
                               : isWritingTask
                                 ? 'Luyện gõ từ vựng'
                                 : task.skill === 'quiz'
-                                  ? 'Quiz nhanh 10 câu'
+                                  ? `Quiz nhanh ${taskPace.vocabQuizCount} câu`
                                   : task.title.replace(/\s*\([^)]*\)/g, '').trim();
 
                 const compactSub =
