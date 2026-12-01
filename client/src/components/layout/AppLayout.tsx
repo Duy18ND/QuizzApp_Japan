@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/auth-context';
 import { cn } from '../../lib/cn';
+import { recordWebVisitOncePerSession } from '../../services/communityReviewService';
 import {
   getLocalDateKey,
   getTodayOnlineSeconds,
@@ -85,6 +86,7 @@ export const AppLayout: React.FC = () => {
     manualLevelModalOpen || (Boolean(user) && shouldAutoOpenLevelModal);
 
   useEffect(() => {
+    void recordWebVisitOncePerSession();
     const stopOnlineTracker = startWebOnlineTimeTracker(() => userIdRef.current);
     return () => {
       stopOnlineTracker();

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlarmClock,
   ArrowRight,
@@ -13,6 +13,7 @@ import {
   Trophy,
   Users,
 } from 'lucide-react';
+import { LoginRequiredState } from '../components/auth/LoginRequiredState';
 import { CommunityReviewsSection } from '../components/home/CommunityReviewsSection';
 import { StudyScheduleModal } from '../components/settings/StudyScheduleCard';
 import {
@@ -34,12 +35,9 @@ import { buttonStyles } from '../components/ui/styles';
 import { useAuth } from '../context/auth-context';
 import {
   buildVocabToolQuery,
-  getDefaultVocabTextbook,
   getPreferredVocabLevel,
   getUnitsForVocabTextbook,
   resolveActiveVocabTextbook,
-  savePreferredVocabLevel,
-  savePreferredVocabTextbookId,
   VOCAB_TEXTBOOK_SYNC_EVENT,
 } from '../data/vocabTextbooks';
 import { useCurriculumSnapshot } from '../hooks/useCurriculumData';
@@ -132,6 +130,7 @@ function SkillTile({ to, glyph, title, meta, progress }: SkillTileProps) {
 
 export const HomePage: React.FC = () => {
   const { user, studyLevel, studyTextbookId, updateStudyLevel } = useAuth();
+  const navigate = useNavigate();
   const { toast } = useToast();
   const cmsSnapshot = useCurriculumSnapshot();
   const allKanjis = useMemo(() => getLiveKanjis(cmsSnapshot), [cmsSnapshot]);
@@ -221,8 +220,9 @@ export const HomePage: React.FC = () => {
     Object.values(record).some((score) => score > 0),
   ).length;
 
-  const activeLevel: StudyLevel | null =
-    studyLevel ?? (syncVersion >= 0 ? getPreferredVocabLevel(user?.id) : null);
+  const activeLevel: StudyLevel | null = user
+    ? (studyLevel ?? (syncVersion >= 0 ? getPreferredVocabLevel(user.id) : null))
+    : null;
   const activeTextbook = useMemo(
     () =>
       activeLevel && syncVersion >= 0
@@ -536,13 +536,11 @@ export const HomePage: React.FC = () => {
   }, [activeLevel, activeTextbook, jlptQuery]);
 
   const handleQuickSelectLevel = async (level: StudyLevel) => {
-    if (user) {
-      await updateStudyLevel(level);
-    } else {
-      const defaultBook = getDefaultVocabTextbook(level);
-      savePreferredVocabLevel(level, null);
-      savePreferredVocabTextbookId(level, defaultBook.id, null);
+    if (!user) {
+      navigate('/login', { state: { from: '/roadmap', requireLogin: true } });
+      return;
     }
+    await updateStudyLevel(level);
     toast({
       title: `Đã chọn trình độ JLPT ${level}`,
       tone: 'success',
@@ -626,7 +624,7 @@ export const HomePage: React.FC = () => {
           <p className="text-sm text-muted">
             {user
               ? 'Hôm nay học tiếp nhé — mỗi ngày một chút.'
-              : 'Chơi thử thoải mái. Đăng nhập để lưu tiến độ và lộ trình.'}
+              : 'Đăng nhập để bắt đầu học, luyện bài và lưu tiến độ.'}
           </p>
         </div>
         {user ? (
@@ -689,6 +687,13 @@ export const HomePage: React.FC = () => {
                 );
               })}
             </div>
+            {!user && (
+              <LoginRequiredState
+                compact
+                title="Đăng nhập để bắt đầu học và làm bài"
+                description="Vui lòng đăng nhập Google hoặc tài khoản để mở khóa học từ vựng, ngữ pháp, Kanji, luyện đề JLPT và Mini-game."
+              />
+            )}
           </div>
         ) : (
           <div id="study-roadmap-slot" data-study-level={activeLevel} className="space-y-4">
@@ -785,7 +790,9 @@ export const HomePage: React.FC = () => {
               : 'Lịch nhắc học'}
           </button>
           {!user && (
-            <span className="text-xs text-muted">Chế độ khách · chưa lưu tiến độ</span>
+            <Link to="/login" className="text-xs font-medium text-primary-fg hover:underline">
+              Yêu cầu đăng nhập để làm bài →
+            </Link>
           )}
         </div>
       </Card>
@@ -851,7 +858,17 @@ export const HomePage: React.FC = () => {
                       {content}
                     </Link>
                   ) : (
-                    <button type="button" onClick={() => setGrammarQuizOpen(true)} className={tileClass}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!user) {
+                          navigate('/login', { state: { from: '/grammar', requireLogin: true } });
+                          return;
+                        }
+                        setGrammarQuizOpen(true);
+                      }}
+                      className={tileClass}
+                    >
                       {content}
                     </button>
                   )}
