@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/auth-context';
+import { savePostLoginRedirect } from '../../services/supabaseClient';
 import type { AccountRole } from '../../store/slices/authSlice';
 import { ErrorState, LoadingState, PageContainer } from '../ui';
 
 interface ProtectedRouteProps {
-  allowedRoles: AccountRole[];
+  allowedRoles?: AccountRole[];
   children?: ReactNode;
 }
 
@@ -17,16 +18,18 @@ export function ProtectedRoute({ allowedRoles, children }: ProtectedRouteProps) 
   if (status === 'loading') {
     return (
       <PageContainer size="sm" className="py-12">
-        <LoadingState label="Đang kiểm tra quyền truy cập..." />
+        <LoadingState label="Đang kiểm tra đăng nhập..." />
       </PageContainer>
     );
   }
 
   if (!user) {
-    return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+    const from = `${location.pathname}${location.search}`;
+    savePostLoginRedirect(from);
+    return <Navigate to="/login" state={{ from, requireLogin: true }} replace />;
   }
 
-  if (!allowedRoles.includes(user.role)) {
+  if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(user.role)) {
     return (
       <PageContainer size="sm" className="py-10">
         <ErrorState

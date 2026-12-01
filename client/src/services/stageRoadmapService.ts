@@ -53,6 +53,144 @@ export function getStageCountForDailyMinutes(minutes: DailyMinutesTarget): Total
   const preset = DAILY_PACE_PRESETS.find((p) => p.minutes === minutes);
   return preset ? preset.stages : 35;
 }
+
+export interface PaceWorkloadConfig {
+  minutes: DailyMinutesTarget;
+  /** Number of vocab cards learned in a stage session */
+  vocabCount: number;
+  /** Number of Kanji characters learned in a stage session */
+  kanjiCount: number;
+  /** Number of grammar rules covered in a stage briefing */
+  grammarCount: number;
+  /** Max quick-check questions per grammar rule in briefing */
+  quickChecksPerRule: number;
+  /** Max quiz rounds per vocab/kanji card in Flipcard trainer */
+  flipcardQuizRounds: number;
+  /** Question count passed to /vocabulary/quiz?count=... */
+  vocabQuizCount: number;
+  /** Question count passed to /jlpt/kanji|vocab|grammar?limit=... */
+  jlptMcqLimit: number;
+  /** Question count passed to /jlpt/star?limit=... */
+  starLimit: number;
+  /** Listening dialogues count in stage & /jlpt/listening?limit=... */
+  listeningLimit: number;
+  /** Reading passages count in stage */
+  readingLimit: number;
+  /** Recommended Mastery ("Chốt Màn") question count & available options */
+  masteryDefault: number;
+  masteryOptions: readonly number[];
+  /** Suggested minute split across the 4 Stage phases [Study, Briefing, Practice, Mastery] */
+  phaseMinutes: readonly [number, number, number, number];
+}
+
+export const PACE_WORKLOAD_MAP: Record<DailyMinutesTarget, PaceWorkloadConfig> = {
+  10: {
+    minutes: 10,
+    vocabCount: 5,
+    kanjiCount: 3,
+    grammarCount: 2,
+    quickChecksPerRule: 2,
+    flipcardQuizRounds: 2,
+    vocabQuizCount: 5,
+    jlptMcqLimit: 3,
+    starLimit: 2,
+    listeningLimit: 1,
+    readingLimit: 1,
+    masteryDefault: 8,
+    masteryOptions: [5, 8, 10],
+    phaseMinutes: [3, 2, 3, 2],
+  },
+  15: {
+    minutes: 15,
+    vocabCount: 7,
+    kanjiCount: 4,
+    grammarCount: 3,
+    quickChecksPerRule: 3,
+    flipcardQuizRounds: 2,
+    vocabQuizCount: 8,
+    jlptMcqLimit: 4,
+    starLimit: 3,
+    listeningLimit: 1,
+    readingLimit: 1,
+    masteryDefault: 10,
+    masteryOptions: [8, 10, 15],
+    phaseMinutes: [4, 4, 4, 3],
+  },
+  20: {
+    minutes: 20,
+    vocabCount: 8,
+    kanjiCount: 5,
+    grammarCount: 4,
+    quickChecksPerRule: 4,
+    flipcardQuizRounds: 3,
+    vocabQuizCount: 10,
+    jlptMcqLimit: 5,
+    starLimit: 3,
+    listeningLimit: 2,
+    readingLimit: 2,
+    masteryDefault: 15,
+    masteryOptions: [10, 15, 20],
+    phaseMinutes: [6, 5, 5, 4],
+  },
+  25: {
+    minutes: 25,
+    vocabCount: 10,
+    kanjiCount: 5,
+    grammarCount: 4,
+    quickChecksPerRule: 4,
+    flipcardQuizRounds: 4,
+    vocabQuizCount: 12,
+    jlptMcqLimit: 6,
+    starLimit: 4,
+    listeningLimit: 2,
+    readingLimit: 2,
+    masteryDefault: 15,
+    masteryOptions: [10, 15, 20],
+    phaseMinutes: [7, 6, 7, 5],
+  },
+  30: {
+    minutes: 30,
+    vocabCount: 12,
+    kanjiCount: 6,
+    grammarCount: 5,
+    quickChecksPerRule: 5,
+    flipcardQuizRounds: 5,
+    vocabQuizCount: 15,
+    jlptMcqLimit: 8,
+    starLimit: 5,
+    listeningLimit: 2,
+    readingLimit: 2,
+    masteryDefault: 20,
+    masteryOptions: [10, 15, 20],
+    phaseMinutes: [9, 7, 8, 6],
+  },
+};
+
+export function getPaceWorkload(minutes?: number): PaceWorkloadConfig {
+  return PACE_WORKLOAD_MAP[sanitizeDailyTarget(minutes)];
+}
+
+function scaleTasksToDailyTarget(tasks: StageTask[], targetMinutes: number): StageTask[] {
+  if (tasks.length === 0) return tasks;
+  const rawTotal = tasks.reduce((sum, t) => sum + Math.max(1, t.minutes), 0);
+  if (rawTotal <= 0 || rawTotal === targetMinutes) return tasks;
+
+  let remaining = Math.max(tasks.length, targetMinutes);
+  return tasks.map((task, idx) => {
+    if (idx === tasks.length - 1) {
+      return { ...task, minutes: Math.max(1, remaining) };
+    }
+    const share = Math.max(
+      1,
+      Math.min(
+        remaining - (tasks.length - 1 - idx),
+        Math.round((Math.max(1, task.minutes) / rawTotal) * targetMinutes),
+      ),
+    );
+    remaining -= share;
+    return { ...task, minutes: share };
+  });
+}
 export type StageSkill =
   | 'vocab'
   | 'kanji'
@@ -1143,6 +1281,7 @@ export function generateStageMap(options: {
   const useMinna60Curriculum =
     level === 'N5' && book.id === 'minna-n5' && totalStages === 60;
   const jlptLevel = level === 'N5' || level === 'N4' || level === 'N3' ? level : 'N3';
+  const paceWorkload = getPaceWorkload(dailyMinutesTarget);
 
   const buildLessonPaths = (lessonIdx: number) => {
     const unit = getUnitAt(lessonIdx);
@@ -1155,7 +1294,11 @@ export function generateStageMap(options: {
     const flashcardPath = unit
       ? `/flashcard/${levelLower}/book/${book.id}/${unit.dbUnitId ?? unit.id}`
       : `/flashcard/${levelLower}/book/${book.id}`;
-    const quickQuizParams = new URLSearchParams({ level, book: book.id });
+    const quickQuizParams = new URLSearchParams({
+      level,
+      book: book.id,
+      count: String(paceWorkload.vocabQuizCount),
+    });
     if (unit) {
       quickQuizParams.set('unit', String(unit.id));
       if (unit.dbUnitId) quickQuizParams.set('unitDbId', unit.dbUnitId);
@@ -1169,20 +1312,20 @@ export function generateStageMap(options: {
       autoStart: '1',
     });
     const writingPath = `/games?game=shooter&${writingParams.toString()}`;
-    const kanjiGroupPath = `/kanji?level=${level}&group=${lessonNum}&size=5`;
+    const kanjiGroupPath = `/kanji?level=${level}&group=${lessonNum}&size=${paceWorkload.kanjiCount}`;
     const grammarRef = getGrammarAt(lessonIdx);
     const grammarPath = grammarRef
       ? `/grammar/${grammarRef.bookId}/${grammarRef.chapter.id}`
       : '/grammar';
     const grammarLabel = grammarRef ? grammarRef.chapter.title : `Ngữ pháp Bài ${lessonNum}`;
-    const listeningLessonPath = `/jlpt/listening?level=${jlptLevel}&lesson=${lessonNum}&limit=2`;
-    const readingShortLessonPath = `/jlpt/reading-short?level=${jlptLevel}&lesson=${lessonNum}`;
-    const readingMediumLessonPath = `/jlpt/reading-medium?level=${jlptLevel}&lesson=${lessonNum}`;
-    const readingLongLessonPath = `/jlpt/reading-long?level=${jlptLevel}&lesson=${lessonNum}`;
-    const starLessonPath = `/jlpt/star?level=${jlptLevel}&lesson=${lessonNum}&limit=3`;
-    const kanjiQuizLessonPath = `/jlpt/kanji?level=${jlptLevel}&lesson=${lessonNum}&limit=5`;
-    const vocabQuizLessonPath = `/jlpt/vocab?level=${jlptLevel}&lesson=${lessonNum}&limit=5`;
-    const grammarQuizLessonPath = `/jlpt/grammar?level=${jlptLevel}&lesson=${lessonNum}&limit=5`;
+    const listeningLessonPath = `/jlpt/listening?level=${jlptLevel}&lesson=${lessonNum}&limit=${paceWorkload.listeningLimit}`;
+    const readingShortLessonPath = `/jlpt/reading-short?level=${jlptLevel}&lesson=${lessonNum}&limit=${paceWorkload.readingLimit}`;
+    const readingMediumLessonPath = `/jlpt/reading-medium?level=${jlptLevel}&lesson=${lessonNum}&limit=${paceWorkload.readingLimit}`;
+    const readingLongLessonPath = `/jlpt/reading-long?level=${jlptLevel}&lesson=${lessonNum}&limit=${paceWorkload.readingLimit}`;
+    const starLessonPath = `/jlpt/star?level=${jlptLevel}&lesson=${lessonNum}&limit=${paceWorkload.starLimit}`;
+    const kanjiQuizLessonPath = `/jlpt/kanji?level=${jlptLevel}&lesson=${lessonNum}&limit=${paceWorkload.jlptMcqLimit}`;
+    const vocabQuizLessonPath = `/jlpt/vocab?level=${jlptLevel}&lesson=${lessonNum}&limit=${paceWorkload.jlptMcqLimit}`;
+    const grammarQuizLessonPath = `/jlpt/grammar?level=${jlptLevel}&lesson=${lessonNum}&limit=${paceWorkload.jlptMcqLimit}`;
     const dojoSlashPath = `/games?game=slash&level=${level}&book=${book.id}&unit=${unitNum}`;
     const dojoListeningPath = `/games?game=listening&level=${level}&book=${book.id}&unit=${unitNum}`;
     const dojoMemoryPath = `/games?game=memory&level=${level}&book=${book.id}&unit=${unitNum}`;
@@ -1310,7 +1453,7 @@ export function generateStageMap(options: {
           },
           {
             id: `${modePrefix}-kana-s3-t3`,
-            title: 'Làm quen 5 chữ Kanji tượng hình đầu tiên (Nhóm Bài 1)',
+            title: `Làm quen ${paceWorkload.kanjiCount} chữ Kanji tượng hình đầu tiên (Nhóm Bài 1)`,
             subtitle: 'Xem cách người Nhật kết hợp Hiragana, Katakana và Kanji.',
             skill: 'kanji',
             minutes: 4,
@@ -1354,7 +1497,7 @@ export function generateStageMap(options: {
         tasks: [
           {
             id: `${modePrefix}-kana-s5-t1`,
-            title: 'Bài kiểm tra phản xạ Mặt chữ & Từ vựng Bài 1 (10 câu)',
+            title: `Bài kiểm tra phản xạ Mặt chữ & Từ vựng Bài 1 (${paceWorkload.vocabQuizCount} câu)`,
             subtitle: 'Đạt ≥ 80% để chính thức tốt nghiệp Bảng chữ cái Kana.',
             skill: 'quiz',
             minutes: 5,
@@ -1376,7 +1519,10 @@ export function generateStageMap(options: {
       const stNum = kIdx + 1;
       const override = stageOverrides[stNum];
       const removedSet = new Set(override?.removedTaskIds ?? []);
-      const filteredBase = spec.tasks.filter((t) => !removedSet.has(t.id));
+      const filteredBase = scaleTasksToDailyTarget(
+        spec.tasks.filter((t) => !removedSet.has(t.id)),
+        dailyMinutesTarget,
+      );
       const tasks = [...filteredBase, ...(override?.extraTasks ?? [])];
       stages.push({
         stageNumber: stNum,
@@ -1432,8 +1578,8 @@ export function generateStageMap(options: {
         if (allowedSkills.has('kanji')) {
           candidateTasks.push({
             id: `${stageId}-t2`,
-            title: `Học 5 chữ Kanji N5 · Nhóm Bài ${slot.lessonNum}`,
-            subtitle: `Chỉ lọc đúng 5 chữ Kanji của Bài ${slot.lessonNum} để học âm Hán Việt, On-Kun & tập viết nét.`,
+            title: `Học ${paceWorkload.kanjiCount} chữ Kanji N5 · Nhóm Bài ${slot.lessonNum}`,
+            subtitle: `Chỉ lọc đúng ${paceWorkload.kanjiCount} chữ Kanji của Bài ${slot.lessonNum} để học âm Hán Việt, On-Kun & tập viết nét.`,
             skill: 'kanji',
             minutes: 5,
             to: kanjiGroupPath,
@@ -1443,7 +1589,7 @@ export function generateStageMap(options: {
           candidateTasks.push({
             id: `${stageId}-t3`,
             title: `Vi-bài tập Nghe hiểu & Bắt âm N5 (Bài ${slot.lessonNum})`,
-            subtitle: 'Mở đúng 2 đoạn hội thoại ngắn của Bài này, nghe và mở Transcript đọc nhại.',
+            subtitle: `Mở đúng ${paceWorkload.listeningLimit} đoạn hội thoại ngắn của Bài này, nghe và mở Transcript đọc nhại.`,
             skill: 'listening',
             minutes: 4,
             to: listeningLessonPath,
@@ -1458,7 +1604,7 @@ export function generateStageMap(options: {
         if (allowedSkills.has('quiz')) {
           candidateTasks.push({
             id: `${stageId}-t1`,
-            title: `Quiz nhanh 10 câu · ${unitLabel}`,
+            title: `Quiz nhanh ${paceWorkload.vocabQuizCount} câu · ${unitLabel}`,
             subtitle: 'Nhắc lại từ vựng vừa học sau 24 giờ để khóa trí nhớ dài hạn.',
             skill: 'quiz',
             minutes: 4,
@@ -1555,7 +1701,7 @@ export function generateStageMap(options: {
           candidateTasks.push({
             id: `${stageId}-t3`,
             title: `Luyện Hái sao (★) N5 (Nhóm Chặng ${slot.chunkNum})`,
-            subtitle: 'Sắp xếp 3 câu Hái sao ★ trọng tâm của Chặng này.',
+            subtitle: `Sắp xếp ${paceWorkload.starLimit} câu Hái sao ★ trọng tâm của Chặng này.`,
             skill: 'reading',
             minutes: 4,
             to: chunkLessonPaths.starLessonPath,
@@ -1587,7 +1733,7 @@ export function generateStageMap(options: {
           candidateTasks.push({
             id: `${stageId}-t3`,
             title: `Quiz tổng hợp Chặng ${slot.chunkNum}`,
-            subtitle: 'Đánh giá 5 câu ngữ pháp trọng tâm của Chặng trước khi sang chặng mới.',
+            subtitle: `Đánh giá ${paceWorkload.jlptMcqLimit} câu ngữ pháp trọng tâm của Chặng trước khi sang chặng mới.`,
             skill: 'quiz',
             minutes: 6,
             to: chunkLessonPaths.grammarQuizLessonPath,
@@ -1678,7 +1824,7 @@ export function generateStageMap(options: {
             candidateTasks.push({
               id: `${stageId}-t1`,
               title: `Đọc từ vựng & lật Flashcard · ${unitLabel}`,
-              subtitle: `Học 15–20 từ mới, gắn ★ từ khó rồi lật nhanh Flashcard (${book.shortTitle}).`,
+              subtitle: `Học ${paceWorkload.vocabCount} từ trọng tâm, gắn ★ từ khó rồi lật nhanh Flashcard (${book.shortTitle}).`,
               skill: 'vocab',
               minutes: 6,
               to: unitPath,
@@ -1687,8 +1833,8 @@ export function generateStageMap(options: {
           if (allowedSkills.has('kanji')) {
             candidateTasks.push({
               id: `${stageId}-t2`,
-              title: `Học 5 chữ Kanji ${level} · Nhóm Bài ${lessonNum}`,
-              subtitle: `Chỉ lọc đúng 5 chữ Kanji thuộc Nhóm Bài ${lessonNum} để học âm đọc & tập viết nét.`,
+              title: `Học ${paceWorkload.kanjiCount} chữ Kanji ${level} · Nhóm Bài ${lessonNum}`,
+              subtitle: `Chỉ lọc đúng ${paceWorkload.kanjiCount} chữ Kanji thuộc Nhóm Bài ${lessonNum} để học âm đọc & tập viết nét.`,
               skill: 'kanji',
               minutes: 5,
               to: kanjiGroupPath,
@@ -1698,7 +1844,7 @@ export function generateStageMap(options: {
             candidateTasks.push({
               id: `${stageId}-t3`,
               title: `Vi-bài tập Nghe hiểu ${level} (Bài nghe ${lessonNum})`,
-              subtitle: 'Mở đúng 2 đoạn hội thoại của Bài hôm nay, nghe và bật Transcript đọc nhại.',
+              subtitle: `Mở đúng ${paceWorkload.listeningLimit} đoạn hội thoại của Bài hôm nay, nghe và bật Transcript đọc nhại.`,
               skill: 'listening',
               minutes: 4,
               to: listeningLessonPath,
@@ -1712,7 +1858,7 @@ export function generateStageMap(options: {
           if (allowedSkills.has('quiz')) {
             candidateTasks.push({
               id: `${stageId}-t1`,
-              title: `Quiz nhắc lại 24h (10 câu) · ${unitLabel}`,
+              title: `Quiz nhắc lại 24h (${paceWorkload.vocabQuizCount} câu) · ${unitLabel}`,
               subtitle: 'Kiểm tra ngay từ vựng vừa nạp ở Màn trước để giữ trí nhớ dài hạn.',
               skill: 'quiz',
               minutes: 4,
@@ -1723,7 +1869,7 @@ export function generateStageMap(options: {
             candidateTasks.push({
               id: `${stageId}-t2`,
               title: `Học ${resolvedGrammarLabel}`,
-              subtitle: 'Nắm công thức kết hợp, ví dụ mẫu và làm ngay 6 câu luyện tập tự động.',
+              subtitle: `Nắm ${paceWorkload.grammarCount} mẫu công thức, ví dụ và làm bài tập vận dụng tự động.`,
               skill: 'grammar',
               minutes: 6,
               to: resolvedGrammarPath,
@@ -1733,7 +1879,7 @@ export function generateStageMap(options: {
             candidateTasks.push({
               id: `${stageId}-t3`,
               title: `Vi-bài tập Hái sao (★) ${level} (Bài ${lessonNum})`,
-              subtitle: 'Giải 3 câu xếp trật tự từ & trợ từ của đúng Bài học hôm nay.',
+              subtitle: `Giải ${paceWorkload.starLimit} câu xếp trật tự từ & trợ từ của đúng Bài học hôm nay.`,
               skill: 'reading',
               minutes: 4,
               to: starLessonPath,
@@ -1793,7 +1939,7 @@ export function generateStageMap(options: {
             candidateTasks.push({
               id: `${stageId}-t2`,
               title: `Trắc nghiệm Kanji JLPT ${level} (Nhóm Bài ${lessonNum})`,
-              subtitle: 'Giải 5 câu chọn cách đọc Hiragana / chữ Hán của bài học hôm nay.',
+              subtitle: `Giải ${paceWorkload.jlptMcqLimit} câu chọn cách đọc Hiragana / chữ Hán của bài học hôm nay.`,
               skill: 'kanji',
               minutes: 5,
               to: kanjiQuizLessonPath,
@@ -1803,7 +1949,7 @@ export function generateStageMap(options: {
             candidateTasks.push({
               id: `${stageId}-t3`,
               title: `Luyện Nghe hiểu & Transcript ${level} (Bài nghe ${lessonNum})`,
-              subtitle: 'Mở đúng 2 đoạn hội thoại của Bài này và bắt từ khóa câu hỏi.',
+              subtitle: `Mở đúng ${paceWorkload.listeningLimit} đoạn hội thoại của Bài này và bắt từ khóa câu hỏi.`,
               skill: 'listening',
               minutes: 4,
               to: listeningLessonPath,
@@ -1862,7 +2008,7 @@ export function generateStageMap(options: {
             candidateTasks.push({
               id: `${stageId}-t1`,
               title: `Mondai Từ vựng JLPT ${level} (Bài ${lessonNum})`,
-              subtitle: 'Giải 5 câu chọn từ đúng ngữ cảnh thuộc phạm vi bài học này.',
+              subtitle: `Giải ${paceWorkload.jlptMcqLimit} câu chọn từ đúng ngữ cảnh thuộc phạm vi bài học này.`,
               skill: 'quiz',
               minutes: 5,
               to: vocabQuizLessonPath,
@@ -1921,7 +2067,7 @@ export function generateStageMap(options: {
             candidateTasks.push({
               id: `${stageId}-t3`,
               title: `Mini-test Ngữ pháp JLPT ${level} (Chốt tuần · Bài ${lessonNum})`,
-              subtitle: 'Kiểm tra 5 câu ngữ pháp cuối tuần để sẵn sàng bước sang chu kỳ mới.',
+              subtitle: `Kiểm tra ${paceWorkload.jlptMcqLimit} câu ngữ pháp cuối tuần để sẵn sàng bước sang chu kỳ mới.`,
               skill: 'quiz',
               minutes: 5,
               to: grammarQuizLessonPath,
@@ -1938,7 +2084,7 @@ export function generateStageMap(options: {
       candidateTasks.push({
         id: `${stageId}-fallback`,
         title: `Luyện tập nhanh ${book.shortTitle} (${level})`,
-        subtitle: 'Hoàn thành phiên luyện tập 10–15 phút để giữ chuỗi học hằng ngày.',
+        subtitle: `Hoàn thành phiên luyện tập ${dailyMinutesTarget} phút để giữ chuỗi học hằng ngày.`,
         skill: 'vocab',
         minutes: dailyMinutesTarget,
         to: unitPath,
@@ -1949,7 +2095,10 @@ export function generateStageMap(options: {
     const removedSet = new Set(override?.removedTaskIds ?? []);
     const filteredBase = override?.replaceBaseTasks
       ? []
-      : candidateTasks.filter((t) => !removedSet.has(t.id));
+      : scaleTasksToDailyTarget(
+          candidateTasks.filter((t) => !removedSet.has(t.id)),
+          dailyMinutesTarget,
+        );
     const tasks = [...filteredBase, ...(override?.extraTasks ?? [])];
     const resolvedTitle = override?.title?.trim() ? override.title.trim() : title;
     const resolvedTheme = override?.theme?.trim() ? override.theme.trim() : theme;

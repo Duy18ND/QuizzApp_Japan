@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Globe,
   MessageSquarePlus,
   Pin,
   Star,
@@ -19,7 +20,9 @@ import {
   computeReviewSummary,
   deleteCommunityReview,
   fetchCommunityReviewsAndStats,
+  getCachedTotalVisits,
   REVIEW_FEATURE_TAGS,
+  SITE_VISITS_SYNC_EVENT,
   submitOneTimeCommunityReview,
   toggleCommunityReviewVote,
   type AppReviewRecord,
@@ -76,6 +79,7 @@ export const CommunityReviewsSection: React.FC = () => {
   const [votedIds, setVotedIds] = useState<string[]>([]);
   const [stats, setStats] = useState<CommunityStats>({
     totalUsers: 0,
+    totalVisits: getCachedTotalVisits(),
     totalAttempts: 0,
     totalReviews: 0,
     avgRating: 0,
@@ -109,7 +113,20 @@ export const CommunityReviewsSection: React.FC = () => {
     const id = window.setTimeout(() => {
       void refreshReviews();
     }, 0);
-    return () => window.clearTimeout(id);
+    const onVisitsSync = (event: Event) => {
+      const detail = (event as CustomEvent<{ totalVisits?: number }>).detail;
+      const nextVisits = Number(detail?.totalVisits) || getCachedTotalVisits();
+      if (nextVisits > 0) {
+        setStats((prev) =>
+          nextVisits > prev.totalVisits ? { ...prev, totalVisits: nextVisits } : prev,
+        );
+      }
+    };
+    window.addEventListener(SITE_VISITS_SYNC_EVENT, onVisitsSync);
+    return () => {
+      window.clearTimeout(id);
+      window.removeEventListener(SITE_VISITS_SYNC_EVENT, onVisitsSync);
+    };
   }, [refreshReviews]);
 
   const myReview = useMemo(
@@ -335,12 +352,14 @@ export const CommunityReviewsSection: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap gap-2 text-xs">
-            {stats.totalUsers > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 font-medium text-fg tabular">
-                <Users className="size-3.5 text-primary-fg" aria-hidden />
-                {stats.totalUsers.toLocaleString('vi-VN')} tài khoản
-              </span>
-            )}
+            <span className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 font-medium text-fg tabular">
+              <Users className="size-3.5 text-primary-fg" aria-hidden />
+              {stats.totalUsers.toLocaleString('vi-VN')} người đăng nhập
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 font-medium text-fg tabular">
+              <Globe className="size-3.5 text-primary-fg" aria-hidden />
+              {stats.totalVisits.toLocaleString('vi-VN')} lượt vào web
+            </span>
             {stats.totalAttempts > 0 && (
               <span className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-1 font-medium text-fg tabular">
                 <CheckCircle2 className="size-3.5 text-success-fg" aria-hidden />

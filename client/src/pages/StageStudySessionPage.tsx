@@ -114,6 +114,66 @@ export const StageStudySessionPage: React.FC = () => {
   const [masteryCount, setMasteryCount] = useState<number | null>(null);
 
   const resolvedSession = useMemo<StoredStageSessionPayload | null>(() => {
+    // Always regenerate from the live roadmap state first so switching daily pace
+    // (e.g. 20p → 10p/day) immediately updates tasks, lessons, and quizzes instead of
+    // serving a stale stage snapshot from sessionStorage or location.state.
+    if (stageId) {
+      const roadmapState = loadStageRoadmapState(user?.id);
+      const level: StudyLevel =
+        roadmapState.activeMode === 'custom' && roadmapState.customConfig
+          ? roadmapState.customConfig.level
+          : (studyLevel ?? getPreferredVocabLevel(user?.id) ?? 'N5');
+      const book = resolveActiveVocabTextbook(
+        level,
+        user?.id,
+        roadmapState.activeMode === 'custom' && roadmapState.customConfig
+          ? roadmapState.customConfig.textbookId
+          : level === studyLevel
+            ? studyTextbookId
+            : null,
+      );
+
+      const stages =
+        roadmapState.activeMode === 'custom' && roadmapState.customConfig
+          ? generateStageMap({
+              mode: 'custom',
+              customRoadmapId: roadmapState.customConfig.id,
+              level: roadmapState.customConfig.level,
+              textbookId: roadmapState.customConfig.textbookId,
+              userId: user?.id,
+              snapshot: cmsSnapshot,
+              startDate: roadmapState.customConfig.startDate,
+              dailyMinutesTarget: roadmapState.customConfig.dailyMinutesTarget,
+              totalStages: roadmapState.customConfig.totalStages,
+              studyWeekdays: roadmapState.customConfig.studyWeekdays,
+              skills: roadmapState.customConfig.skills,
+              stageOverrides: roadmapState.customConfig.stageOverrides,
+              chunkTitles: roadmapState.customConfig.chunkTitles,
+              includeKanaStarter: roadmapState.customConfig.includeKanaStarter,
+            })
+          : generateStageMap({
+              mode: 'fixed',
+              level,
+              textbookId: book.id,
+              userId: user?.id,
+              snapshot: cmsSnapshot,
+              startDate: roadmapState.fixedStartDate,
+              dailyMinutesTarget: roadmapState.fixedDailyMinutesTarget,
+              totalStages: getRecommendedFixedStageCount(
+                level,
+                book.id,
+                roadmapState.fixedDailyMinutesTarget,
+              ),
+              studyWeekdays: roadmapState.fixedStudyWeekdays,
+              includeKanaStarter: roadmapState.fixedIncludeKanaStarter,
+            });
+
+      const found = stages.find((s) => s.id === stageId);
+      if (found) {
+        return { stage: found, level, textbookId: book.id };
+      }
+    }
+
     const navState = location.state as StoredStageSessionPayload | null;
     if (navState?.stage && (!stageId || navState.stage.id === stageId)) {
       return navState;
@@ -122,61 +182,7 @@ export const StageStudySessionPage: React.FC = () => {
     const stored = readStoredStageSession(stageId);
     if (stored) return stored;
 
-    if (!stageId) return null;
-
-    const roadmapState = loadStageRoadmapState(user?.id);
-    const level: StudyLevel =
-      roadmapState.activeMode === 'custom' && roadmapState.customConfig
-        ? roadmapState.customConfig.level
-        : (studyLevel ?? getPreferredVocabLevel(user?.id) ?? 'N5');
-    const book = resolveActiveVocabTextbook(
-      level,
-      user?.id,
-      roadmapState.activeMode === 'custom' && roadmapState.customConfig
-        ? roadmapState.customConfig.textbookId
-        : level === studyLevel
-          ? studyTextbookId
-          : null,
-    );
-
-    const stages =
-      roadmapState.activeMode === 'custom' && roadmapState.customConfig
-        ? generateStageMap({
-            mode: 'custom',
-            customRoadmapId: roadmapState.customConfig.id,
-            level: roadmapState.customConfig.level,
-            textbookId: roadmapState.customConfig.textbookId,
-            userId: user?.id,
-            snapshot: cmsSnapshot,
-            startDate: roadmapState.customConfig.startDate,
-            dailyMinutesTarget: roadmapState.customConfig.dailyMinutesTarget,
-            totalStages: roadmapState.customConfig.totalStages,
-            studyWeekdays: roadmapState.customConfig.studyWeekdays,
-            skills: roadmapState.customConfig.skills,
-            stageOverrides: roadmapState.customConfig.stageOverrides,
-            chunkTitles: roadmapState.customConfig.chunkTitles,
-            includeKanaStarter: roadmapState.customConfig.includeKanaStarter,
-          })
-        : generateStageMap({
-            mode: 'fixed',
-            level,
-            textbookId: book.id,
-            userId: user?.id,
-            snapshot: cmsSnapshot,
-            startDate: roadmapState.fixedStartDate,
-            dailyMinutesTarget: roadmapState.fixedDailyMinutesTarget,
-            totalStages: getRecommendedFixedStageCount(
-              level,
-              book.id,
-              roadmapState.fixedDailyMinutesTarget,
-            ),
-            studyWeekdays: roadmapState.fixedStudyWeekdays,
-            includeKanaStarter: roadmapState.fixedIncludeKanaStarter,
-          });
-
-    const found = stages.find((s) => s.id === stageId);
-    if (!found) return null;
-    return { stage: found, level, textbookId: book.id };
+    return null;
   }, [cmsSnapshot, location.state, stageId, studyLevel, studyTextbookId, user?.id]);
 
   const briefing = useMemo(() => {
@@ -243,6 +249,7 @@ export const StageStudySessionPage: React.FC = () => {
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge tone="primary">{resolvedSession.level}</Badge>
           <Badge tone="neutral">Màn {resolvedSession.stage.stageNumber}</Badge>
+          <Badge tone="neutral">{resolvedSession.stage.minOnlineMinutes}p/ngày</Badge>
           <Badge tone={sessionMode === 'mastery' ? 'sakura' : 'success'}>
             {modeLabelMap[sessionMode]}
           </Badge>
@@ -298,8 +305,10 @@ export const StageStudySessionPage: React.FC = () => {
         />
       ) : sessionMode === 'mastery' && masteryCount === null ? (
         <MasteryLengthPicker
+          key={`${resolvedSession.stage.id}-${resolvedSession.stage.minOnlineMinutes}`}
           stageNumber={resolvedSession.stage.stageNumber}
           poolSize={briefing.masteryQuestions.length}
+          dailyMinutesTarget={resolvedSession.stage.minOnlineMinutes}
           isJumpMode={isJumpMode}
           onStart={setMasteryCount}
         />

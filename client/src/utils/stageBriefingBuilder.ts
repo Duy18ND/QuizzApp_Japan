@@ -14,7 +14,11 @@ import type {
   JLPTListeningItem,
   JLPTReadingPassage,
 } from '../data/jlpt/jlptDataset';
-import type { RoadmapStage, StageTask } from '../services/stageRoadmapService';
+import {
+  getPaceWorkload,
+  type RoadmapStage,
+  type StageTask,
+} from '../services/stageRoadmapService';
 import type { StudyLevel } from '../services/userLevelService';
 import { getUnitsForVocabTextbook, resolveActiveVocabTextbook } from '../data/vocabTextbooks';
 import {
@@ -289,13 +293,19 @@ export function detectStageSituation(topicText: string): string | null {
   return best;
 }
 
-/** Up to 2 items: topic-matching ones first, then the usual rotation. */
-function pickTopicFirst<T>(all: T[], rotationStart: number, matches: (item: T) => boolean): T[] {
-  if (all.length === 0) return [];
+/** Up to `maxItems` items: topic-matching ones first, then the usual rotation. */
+function pickTopicFirst<T>(
+  all: T[],
+  rotationStart: number,
+  matches: (item: T) => boolean,
+  maxItems = 2,
+): T[] {
+  if (all.length === 0 || maxItems <= 0) return [];
+  const limit = Math.min(maxItems, all.length);
   const picked: T[] = [];
   const matching = all.filter(matches);
   if (matching.length > 0) picked.push(matching[rotationStart % matching.length]);
-  for (let step = 0; picked.length < Math.min(2, all.length) && step < all.length; step += 1) {
+  for (let step = 0; picked.length < limit && step < all.length; step += 1) {
     const candidate = all[(rotationStart + step) % all.length];
     if (!picked.includes(candidate)) picked.push(candidate);
   }
@@ -352,40 +362,61 @@ export function buildStageBriefing(
   level: StudyLevel,
   textbookId?: string | null,
 ): StageBriefingData {
+  const paceWorkload = getPaceWorkload(stage.minOnlineMinutes);
   const resolvedBook = resolveActiveVocabTextbook(level, null, textbookId);
   const units = getUnitsForVocabTextbook(cmsSnapshot, level, resolvedBook);
 
-  let detectedUnitNum: number | null = null;
+  let detectedUnitKey: string | null = null;
+  let detectedLessonNum: number | null = null;
   let detectedGrammarBookId: string | null = null;
   let detectedGrammarChapterId: string | null = null;
   let detectedKanjiGroup: number | null = null;
-  let detectedKanjiSize = 5;
+  let detectedKanjiSize = paceWorkload.kanjiCount;
 
   for (const task of stage.tasks) {
     const to = task.to || '';
     const params = parseQueryParams(to);
 
-    if (detectedUnitNum === null) {
-      const unitPathMatch = to.match(/\/unit\/(\d+)/i);
-      const unitQuery = params.get('unit');
-      if (unitPathMatch) {
-        detectedUnitNum = Number(unitPathMatch[1]);
+    if (detectedUnitKey === null) {
+      const unitDbIdQuery = params.get('unitDbId')?.trim();
+      const unitQuery = params.get('unit')?.trim();
+      const bookUnitMatch = to.match(/\/(?:vocabulary|flashcard)\/[^/]+\/book\/[^/]+\/([^/?#]+)/i);
+      const legacyUnitMatch = to.match(/\/unit\/(\d+)/i);
+      if (unitDbIdQuery) {
+        detectedUnitKey = decodeURIComponent(unitDbIdQuery);
+      } else if (bookUnitMatch) {
+        detectedUnitKey = decodeURIComponent(bookUnitMatch[1]);
+      } else if (legacyUnitMatch) {
+        detectedUnitKey = legacyUnitMatch[1];
       } else if (unitQuery && Number.isFinite(Number(unitQuery))) {
-        detectedUnitNum = Number(unitQuery);
+        detectedUnitKey = unitQuery;
+      }
+    }
+
+    if (detectedLessonNum === null) {
+      const lessonQuery = Number(params.get('lesson') ?? '0');
+      if (Number.isFinite(lessonQuery) && lessonQuery > 0) {
+        detectedLessonNum = lessonQuery;
       }
     }
 
     if (!detectedGrammarBookId) {
-      const grammarMatch = to.match(/\/grammar\/book\/([^/]+)\/chapter\/([^/?]+)/i);
-      if (grammarMatch) {
-        detectedGrammarBookId = decodeURIComponent(grammarMatch[1]);
-        detectedGrammarChapterId = decodeURIComponent(grammarMatch[2]);
+      const legacyGrammarMatch = to.match(/\/grammar\/book\/([^/]+)\/chapter\/([^/?#]+)/i);
+      const modernGrammarMatch = to.match(
+        /\/grammar\/(?!mistakes(?:[/?#]|$))([^/?#]+)\/([^/?#]+)/i,
+      );
+      if (legacyGrammarMatch) {
+        detectedGrammarBookId = decodeURIComponent(legacyGrammarMatch[1]);
+        detectedGrammarChapterId = decodeURIComponent(legacyGrammarMatch[2]);
+      } else if (modernGrammarMatch) {
+        detectedGrammarBookId = decodeURIComponent(modernGrammarMatch[1]);
+        detectedGrammarChapterId = decodeURIComponent(modernGrammarMatch[2]);
       }
     }
 
     if (detectedKanjiGroup === null && to.startsWith('/kanji')) {
       const grp = Number(params.get('group') ?? '0');
-      const sz = Number(params.get('size') ?? '5');
+      const sz = Number(params.get('size') ?? String(paceWorkload.kanjiCount));
       if (Number.isFinite(grp) && grp > 0) {
         detectedKanjiGroup = grp;
         if (Number.isFinite(sz) && sz > 0) detectedKanjiSize = sz;
@@ -394,8 +425,15 @@ export function buildStageBriefing(
   }
 
   const targetUnit =
-    (detectedUnitNum !== null
-      ? units.find((u) => u.id === detectedUnitNum || u.dbUnitId === String(detectedUnitNum))
+    (detectedUnitKey !== null
+      ? units.find(
+          (u) =>
+            u.dbUnitId === detectedUnitKey ||
+            String(u.id) === detectedUnitKey,
+        )
+      : undefined) ??
+    (detectedLessonNum !== null && units.length > 0
+      ? units[(detectedLessonNum - 1) % units.length]
       : undefined) ??
     (units.length > 0 ? units[(Math.max(1, stage.stageNumber) - 1) % units.length] : undefined);
 
@@ -403,7 +441,7 @@ export function buildStageBriefing(
     ? getLiveVocabForUnit(cmsSnapshot, level, targetUnit.dbUnitId ?? targetUnit.id)
     : [];
 
-  const vocabItems: BriefingVocabItem[] = unitWords.slice(0, 8).map((w) => ({
+  const vocabItems: BriefingVocabItem[] = unitWords.slice(0, paceWorkload.vocabCount).map((w) => ({
     id: String(w.id),
     japanese: w.kanji?.trim() ? w.kanji.trim() : w.hiragana.trim(),
     hiragana: w.hiragana.trim(),
@@ -418,12 +456,19 @@ export function buildStageBriefing(
     allBooks.find((b) => b.level === level) ??
     allBooks[0];
 
+  const resolvedLessonIdx =
+    detectedLessonNum !== null
+      ? Math.max(0, detectedLessonNum - 1)
+      : detectedKanjiGroup !== null
+        ? Math.max(0, detectedKanjiGroup - 1)
+        : Math.max(0, stage.stageNumber - 1);
+
   const targetChapter =
     (detectedGrammarChapterId
       ? targetGrammarBook?.chapters.find((c) => c.id === detectedGrammarChapterId)
       : undefined) ??
     (targetGrammarBook && targetGrammarBook.chapters.length > 0
-      ? targetGrammarBook.chapters[(Math.max(1, stage.stageNumber) - 1) % targetGrammarBook.chapters.length]
+      ? targetGrammarBook.chapters[resolvedLessonIdx % targetGrammarBook.chapters.length]
       : undefined);
 
   const allLevelGrammar = allBooks
@@ -431,7 +476,9 @@ export function buildStageBriefing(
     .flatMap((b) => b.chapters.flatMap((c) => c.grammars));
 
   const chapterRules = targetChapter?.grammars ?? [];
-  const grammarItems: BriefingGrammarItem[] = chapterRules.slice(0, 4).map((rule) => {
+  const grammarItems: BriefingGrammarItem[] = chapterRules
+    .slice(0, paceWorkload.grammarCount)
+    .map((rule) => {
     const insight = buildGrammarDeepInsight(rule, chapterRules, allLevelGrammar);
     const bankExamples = allGrammarSentencesBank
       .filter((s) => s.grammarId === rule.id)
@@ -512,10 +559,11 @@ export function buildStageBriefing(
   const allLevelMeanings = allLevelGrammar.map((r) => r.meaning);
   const otherFormulas = grammarItems.map((g) => g.formula);
 
-  chapterRules.slice(0, 4).forEach((rule, gIdx) => {
+  chapterRules.slice(0, paceWorkload.grammarCount).forEach((rule, gIdx) => {
     const g = grammarItems[gIdx];
     if (!g) return;
     const base = seed + gIdx * 7;
+    const ruleChecks: BriefingQuickCheck[] = [];
 
     // a) Meaning
     {
@@ -525,7 +573,7 @@ export function buildStageBriefing(
         'Biểu thị sự cho phép',
       ]);
       const cIdx = base % 4;
-      quickChecks.push({
+      ruleChecks.push({
         id: `${stage.id}-qc-g${gIdx}-meaning`,
         category: 'Dấu hiệu & Sắc thái',
         prompt: `Mẫu 「${g.name}」 có nghĩa là gì?`,
@@ -543,7 +591,7 @@ export function buildStageBriefing(
         'V-て + もいいです',
       ]);
       const cIdx = (base + 1) % 4;
-      quickChecks.push({
+      ruleChecks.push({
         id: `${stage.id}-qc-g${gIdx}-formula`,
         category: 'Cấu trúc',
         prompt: `Cấu trúc đúng của mẫu 「${g.name}」 (${g.meaning}) là gì?`,
@@ -559,7 +607,7 @@ export function buildStageBriefing(
       const options = Array.from(new Set(sc.options)).slice(0, 4);
       const cIdx = options.indexOf(sc.correctAnswer);
       if (options.length < 3 || cIdx < 0) return;
-      quickChecks.push({
+      ruleChecks.push({
         id: `${stage.id}-qc-g${gIdx}-sc${sIdx}`,
         category: 'Tình huống',
         prompt: sc.prompt,
@@ -577,7 +625,7 @@ export function buildStageBriefing(
       ];
       const [d1, d2, d3] = uniqueStrings(otherNames, g.name, 3, ['〜ながら', '〜たことがある', '〜てもいい']);
       const cIdx = (base + 2) % 4;
-      quickChecks.push({
+      ruleChecks.push({
         id: `${stage.id}-qc-g${gIdx}-trigger`,
         category: 'Dấu hiệu & Sắc thái',
         prompt: `Thấy dấu hiệu 「${g.triggerWords.slice(0, 2).join(' / ')}」 trong câu, nên nghĩ ngay tới mẫu nào?`,
@@ -586,6 +634,8 @@ export function buildStageBriefing(
         explanation: `Dấu hiệu 「${g.triggerWords.slice(0, 2).join(' / ')}」 → ${g.name} (${g.meaning}).`,
       });
     }
+
+    quickChecks.push(...ruleChecks.slice(0, paceWorkload.quickChecksPerRule));
   });
 
   // Stages without grammar (e.g. Kana starter) keep a short vocab / kanji check
@@ -754,11 +804,13 @@ export function buildStageBriefing(
     }
   }
 
-  // 6. Flipcard → 100% Quiz decks: every word / kanji is asked 3–5 times, each time a different
-  //    way (meaning ↔ word, reading ↔ writing, On / Kun, compound), interleaved round by round.
-  const interleaveRounds = (perItem: StageMasteryQuestion[][]): StageMasteryQuestion[] => {
+  // 6. Flipcard → 100% Quiz decks scaled by daily pace (2 rounds at 10-15p up to 5 rounds at 30p)
+  const interleaveRounds = (
+    perItem: StageMasteryQuestion[][],
+    maxRoundsCap: number,
+  ): StageMasteryQuestion[] => {
     const out: StageMasteryQuestion[] = [];
-    const maxRounds = Math.max(0, ...perItem.map((list) => list.length));
+    const maxRounds = Math.min(maxRoundsCap, Math.max(0, ...perItem.map((list) => list.length)));
     for (let round = 0; round < maxRounds; round += 1) {
       for (const list of perItem) if (list[round]) out.push(list[round]);
     }
@@ -815,6 +867,7 @@ export function buildStageBriefing(
       }
       return list;
     }),
+    paceWorkload.flipcardQuizRounds,
   );
 
   const kanjiQuizQuestions: StageMasteryQuestion[] = interleaveRounds(
@@ -875,9 +928,10 @@ export function buildStageBriefing(
       }
       return list;
     }),
+    paceWorkload.flipcardQuizRounds,
   );
 
-  // 7. Targeted Reading Passages & Listening Dialogues for this Stage
+  // 7. Targeted Reading Passages & Listening Dialogues for this Stage (scaled by daily pace)
   const jlptFilter: JLPTLevelFilter =
     level === 'N5' || level === 'N4' || level === 'N3' ? level : 'N3';
   const shortPassages = getLiveJlptReadingPassages(cmsSnapshot, 'reading-short', jlptFilter);
@@ -892,6 +946,7 @@ export function buildStageBriefing(
     allPassages,
     stageIdx,
     (p) => stageSituation !== null && getReadingSituation(p) === stageSituation,
+    paceWorkload.readingLimit,
   );
 
   const allListening = getLiveJlptListeningItems(cmsSnapshot, jlptFilter);
@@ -899,6 +954,7 @@ export function buildStageBriefing(
     allListening,
     stageIdx * 2,
     (i) => stageSituation !== null && getListeningSituation(i) === stageSituation,
+    paceWorkload.listeningLimit,
   );
 
   return {

@@ -1,5 +1,5 @@
 import { LogIn, UserPlus } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { GoogleSignInButton } from '../components/auth/LoginRequiredState';
 import {
@@ -13,6 +13,10 @@ import {
   Tabs,
 } from '../components/ui';
 import { useAuth } from '../context/auth-context';
+import {
+  consumePostLoginRedirect,
+  savePostLoginRedirect,
+} from '../services/supabaseClient';
 import type { AccountRole } from '../store/slices/authSlice';
 
 type AuthMode = 'login' | 'register';
@@ -45,7 +49,13 @@ export function AuthPage({ initialMode = 'login' }: AuthPageProps) {
   } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const redirectState = location.state as { from?: string } | null;
+  const redirectState = location.state as { from?: string; requireLogin?: boolean } | null;
+
+  useEffect(() => {
+    if (redirectState?.from) {
+      savePostLoginRedirect(redirectState.from);
+    }
+  }, [redirectState?.from]);
 
   const derivedMode: AuthMode = location.pathname === '/register' ? 'register' : initialMode;
   const [mode, setMode] = useState<AuthMode>(derivedMode);
@@ -59,7 +69,8 @@ export function AuthPage({ initialMode = 'login' }: AuthPageProps) {
   const [submitting, setSubmitting] = useState(false);
 
   if (user) {
-    return <Navigate to={resolvePostAuthRoute(user.role, redirectState?.from)} replace />;
+    const targetFrom = redirectState?.from ?? consumePostLoginRedirect() ?? undefined;
+    return <Navigate to={resolvePostAuthRoute(user.role, targetFrom)} replace />;
   }
 
   const switchMode = (nextMode: AuthMode) => {
@@ -74,7 +85,7 @@ export function AuthPage({ initialMode = 'login' }: AuthPageProps) {
     setInfoNotice(null);
 
     if (!isSupabaseConfigured) {
-      setFormError('Dịch vụ đăng nhập hiện tạm thời chưa sẵn sàng. Bạn có thể tiếp tục xem thử ở chế độ Khách.');
+      setFormError('Dịch vụ đăng nhập hiện tạm thời chưa sẵn sàng. Vui lòng thử lại sau.');
       return;
     }
 
@@ -93,7 +104,8 @@ export function AuthPage({ initialMode = 'login' }: AuthPageProps) {
         return;
       }
 
-      const target = resolvePostAuthRoute(result.user?.role, redirectState?.from);
+      const targetFrom = redirectState?.from ?? consumePostLoginRedirect() ?? undefined;
+      const target = resolvePostAuthRoute(result.user?.role, targetFrom);
       navigate(target, { replace: true });
       return;
     }
@@ -164,6 +176,11 @@ export function AuthPage({ initialMode = 'login' }: AuthPageProps) {
           />
 
           <form onSubmit={handleSubmit} className="grid gap-4" noValidate>
+            {redirectState?.requireLogin && !formError && !authError && !infoNotice && (
+              <Notice tone="info">
+                Vui lòng đăng nhập hoặc tạo tài khoản để bắt đầu học và làm bài.
+              </Notice>
+            )}
             {(formError || authError) && <Notice tone="danger">{formError ?? authError}</Notice>}
             {infoNotice && <Notice tone="success">{infoNotice}</Notice>}
 

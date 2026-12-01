@@ -31,9 +31,75 @@ export interface AppReviewRecord {
 
 export interface CommunityStats {
   totalUsers: number;
+  totalVisits: number;
   totalAttempts: number;
   totalReviews: number;
   avgRating: number;
+}
+
+export const SITE_VISITS_SYNC_EVENT = 'nihongo:site-visits-sync';
+const WEB_VISIT_SESSION_KEY = 'nihongo_web_visit_counted_v1';
+let cachedTotalVisits = 0;
+let visitRecordPromise: Promise<number | null> | null = null;
+
+export function getCachedTotalVisits(): number {
+  return cachedTotalVisits;
+}
+
+function broadcastVisits(nextVisits: number): void {
+  if (nextVisits <= cachedTotalVisits) return;
+  cachedTotalVisits = nextVisits;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(SITE_VISITS_SYNC_EVENT, { detail: { totalVisits: nextVisits } }));
+  }
+}
+
+/**
+ * Increments the server-side web visit counter at most once per browser session.
+ * Silently no-ops if Supabase or the `record_site_visit` RPC is not yet configured.
+ */
+export async function recordWebVisitOncePerSession(): Promise<number | null> {
+  if (!supabase || typeof window === 'undefined') return null;
+
+  try {
+    const alreadyCounted = window.sessionStorage?.getItem(WEB_VISIT_SESSION_KEY);
+    if (alreadyCounted) {
+      const parsed = Number(alreadyCounted);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        broadcastVisits(parsed);
+        return parsed;
+      }
+      return cachedTotalVisits || null;
+    }
+  } catch {
+    // Ignore restricted sessionStorage
+  }
+
+  if (visitRecordPromise) return visitRecordPromise;
+
+  visitRecordPromise = (async () => {
+    try {
+      const { data, error } = await supabase.rpc('record_site_visit');
+      if (error) return null;
+      const nextCount = Math.max(0, Number(data) || 0);
+      if (nextCount > 0) {
+        try {
+          window.sessionStorage?.setItem(WEB_VISIT_SESSION_KEY, String(nextCount));
+        } catch {
+          // Ignore storage errors
+        }
+        broadcastVisits(nextCount);
+        return nextCount;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      visitRecordPromise = null;
+    }
+  })();
+
+  return visitRecordPromise;
 }
 
 export interface FetchReviewsResult {
@@ -112,6 +178,7 @@ export async function fetchCommunityReviewsAndStats(
 ): Promise<FetchReviewsResult> {
   const emptyStats: CommunityStats = {
     totalUsers: 0,
+    totalVisits: cachedTotalVisits,
     totalAttempts: 0,
     totalReviews: 0,
     avgRating: 0,
@@ -168,6 +235,7 @@ export async function fetchCommunityReviewsAndStats(
   const localSummary = computeReviewSummary(reviews);
   let stats: CommunityStats = {
     totalUsers: 0,
+    totalVisits: cachedTotalVisits,
     totalAttempts: 0,
     totalReviews: localSummary.visibleCount,
     avgRating: localSummary.avgRating,
@@ -175,8 +243,13 @@ export async function fetchCommunityReviewsAndStats(
 
   if (!statsRes.error && statsRes.data && typeof statsRes.data === 'object') {
     const rawStats = statsRes.data as Record<string, unknown>;
+    const resolvedVisits = Math.max(cachedTotalVisits, Number(rawStats.totalVisits) || 0);
+    if (resolvedVisits > cachedTotalVisits) {
+      cachedTotalVisits = resolvedVisits;
+    }
     stats = {
       totalUsers: Math.max(0, Number(rawStats.totalUsers) || 0),
+      totalVisits: resolvedVisits,
       totalAttempts: Math.max(0, Number(rawStats.totalAttempts) || 0),
       totalReviews: Math.max(localSummary.visibleCount, Number(rawStats.totalReviews) || 0),
       avgRating:

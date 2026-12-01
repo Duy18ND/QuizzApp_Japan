@@ -112,10 +112,8 @@ import {
   completeStageAndUnlockNext,
   computeStartDateToAlignStageWithToday,
   createDefaultCustomConfig,
-  DAILY_KANJI_TARGET,
   DAILY_PACE_PRESETS,
   DAILY_STAGE_ACTIVITY_SYNC_EVENT,
-  DAILY_VOCAB_TARGET,
   decodeRoadmapShareCode,
   deriveAutoCompletedSkillsToday,
   encodeRoadmapShareCode,
@@ -125,6 +123,7 @@ import {
   generateStageMap,
   getActiveStageForMap,
   getEffectiveReminderSettings,
+  getPaceWorkload,
   getRecommendedFixedStageCount,
   getStageCountForDailyMinutes,
   isDailyEnforcementPending,
@@ -1999,29 +1998,49 @@ export const StageRoadmapPage: React.FC = () => {
                 );
               }
 
+              const stageWorkload = getPaceWorkload(selectedStage.minOnlineMinutes);
+              const [phase1Min, phase2Min, phase3Min, phase4Min] = stageWorkload.phaseMinutes;
+              const masteryOpts = selectedStageBriefing
+                ? stageWorkload.masteryOptions.filter(
+                    (n) => n <= selectedStageBriefing.masteryQuestions.length,
+                  )
+                : [];
+              const masteryMinOpt =
+                masteryOpts[0] ??
+                Math.min(
+                  stageWorkload.masteryDefault,
+                  selectedStageBriefing?.masteryQuestions.length ?? 0,
+                );
+              const masteryMaxOpt =
+                masteryOpts[masteryOpts.length - 1] ??
+                Math.min(
+                  stageWorkload.masteryOptions[stageWorkload.masteryOptions.length - 1] ?? 10,
+                  selectedStageBriefing?.masteryQuestions.length ?? 0,
+                );
+
               return (
                 <div className="space-y-4">
-                  {/* Visual 4-Phase 20-30m Stepper Strip */}
+                  {/* Visual 4-Phase Stepper Strip scaled to the selected daily pace */}
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {[
                       {
                         label: '1. Nạp Từ/Kanji',
-                        sub: '~7p',
+                        sub: `~${phase1Min}p`,
                         done: studyTasks.length === 0 || allStudyTasksDone,
                       },
                       {
                         label: '2. Tips & Dấu hiệu',
-                        sub: '~7p',
+                        sub: `~${phase2Min}p`,
                         done: isBriefingUnderstood,
                       },
                       {
                         label: '3. Thực chiến',
-                        sub: '~7p',
+                        sub: `~${phase3Min}p`,
                         done: practiceTasks.length === 0 || allPracticeTasksDone,
                       },
                       {
                         label: '4. Chốt Màn 100%',
-                        sub: '~5p',
+                        sub: `~${phase4Min}p`,
                         done: stageCompleted || Boolean(bossRecord),
                       },
                     ].map((ph) => (
@@ -2049,16 +2068,16 @@ export const StageRoadmapPage: React.FC = () => {
                         </span>
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
                           <Badge
-                            tone={dailyMetrics.vocabIds.length >= DAILY_VOCAB_TARGET ? 'success' : 'neutral'}
+                            tone={dailyMetrics.vocabIds.length >= stageWorkload.vocabCount ? 'success' : 'neutral'}
                             className="tabular"
                           >
-                            Từ: {Math.min(dailyMetrics.vocabIds.length, DAILY_VOCAB_TARGET)}/{DAILY_VOCAB_TARGET}
+                            Từ: {Math.min(dailyMetrics.vocabIds.length, stageWorkload.vocabCount)}/{stageWorkload.vocabCount}
                           </Badge>
                           <Badge
-                            tone={dailyMetrics.kanjiIds.length >= DAILY_KANJI_TARGET ? 'success' : 'neutral'}
+                            tone={dailyMetrics.kanjiIds.length >= stageWorkload.kanjiCount ? 'success' : 'neutral'}
                             className="tabular"
                           >
-                            Kanji: {Math.min(dailyMetrics.kanjiIds.length, DAILY_KANJI_TARGET)}/{DAILY_KANJI_TARGET}
+                            Kanji: {Math.min(dailyMetrics.kanjiIds.length, stageWorkload.kanjiCount)}/{stageWorkload.kanjiCount}
                           </Badge>
                         </div>
                       </div>
@@ -2202,7 +2221,11 @@ export const StageRoadmapPage: React.FC = () => {
                         ) : (
                           <Lock className="size-3.5 text-muted" aria-hidden />
                         )}
-                        🏆 Chặng 4 · Chốt Màn (chọn {Math.min(10, selectedStageBriefing.masteryQuestions.length)}–{Math.min(20, selectedStageBriefing.masteryQuestions.length)} câu)
+                        🏆 Chặng 4 · Chốt Màn (
+                        {masteryMinOpt === masteryMaxOpt
+                          ? `${masteryMaxOpt} câu`
+                          : `chọn ${masteryMinOpt}–${masteryMaxOpt} câu`}
+                        )
                       </span>
                       <div
                         className={cn(

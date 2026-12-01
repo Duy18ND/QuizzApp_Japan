@@ -12,6 +12,7 @@ const rawAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined
 
 export const AUTH_STORAGE_KEY = 'nihonmaster_sb_auth_v1';
 export const OAUTH_PENDING_LOGIN_KEY = 'nihonmaster_oauth_login_pending_v1';
+const POST_LOGIN_REDIRECT_KEY = 'nihonmaster_post_login_redirect_v1';
 const LEGACY_OAUTH_PROVIDER_TOKEN_KEY = 'nihonmaster_oauth_provider_token_v1';
 const MAX_AUTH_PAYLOAD_BYTES = 524_288;
 const UNSAFE_JSON_PATTERN = /"(__proto__|constructor|prototype)"\s*:/;
@@ -114,6 +115,38 @@ export function consumeOAuthLoginPending(): boolean {
     // Ignore storage access errors
   }
   return false;
+}
+
+export function savePostLoginRedirect(targetPath: string | null | undefined): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (
+      targetPath &&
+      targetPath.startsWith('/') &&
+      targetPath !== '/login' &&
+      targetPath !== '/register'
+    ) {
+      window.sessionStorage?.setItem(POST_LOGIN_REDIRECT_KEY, targetPath);
+    } else {
+      window.sessionStorage?.removeItem(POST_LOGIN_REDIRECT_KEY);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export function consumePostLoginRedirect(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.sessionStorage?.getItem(POST_LOGIN_REDIRECT_KEY);
+    window.sessionStorage?.removeItem(POST_LOGIN_REDIRECT_KEY);
+    if (val && val.startsWith('/') && val !== '/login' && val !== '/register') {
+      return val;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return null;
 }
 
 /**
