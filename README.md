@@ -4,7 +4,7 @@
 
 Nihongo is a personal full-stack web and PWA application built for Vietnamese learners preparing for JLPT N5–N3, developed with AI-assisted workflows. It combines structured daily study roadmaps, Kanji stroke practice, a rule-based grammar exercise engine, JLPT mock tests, and an Admin CMS backed by Supabase PostgreSQL with Row-Level Security. The project is deployed statically to GitHub Pages with two-way multi-device synchronization and background Web Push reminders.
 
-**Liên kết:** [Live Demo](https://duy18nd.github.io/QuizzApp_Japan/) | [SRS](docs/SRS_Nihongo_App.md) | [Task](docs/Nihongo_Project_Management.xlsx)
+**Liên kết:** [Live Demo](https://duy18nd.github.io/QuizApp_Japan/) | [SRS](docs/SRS_Nihongo_App.md) | [Task](docs/Nihongo_Project_Management.xlsx)
 
 ## Tính năng chính
 

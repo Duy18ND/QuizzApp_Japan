@@ -25,7 +25,7 @@ function woff2OnlyFontsource(): Plugin {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [woff2OnlyFontsource(), react(), tailwindcss()],
-  base: '/QuizzApp_Japan/',
+  base: '/QuizApp_Japan/',
   build: {
     chunkSizeWarningLimit: 700,
     rolldownOptions: {
