@@ -6,14 +6,6 @@ Nihongo is a personal full-stack web and PWA application built for Vietnamese le
 
 **Liên kết:** [Live Demo](https://duy18nd.github.io/QuizzApp_Japan/) | [SRS](docs/SRS_Nihongo_App.md) | [Task](docs/Nihongo_Project_Management.xlsx)
 
-## Demo
-
-`[CẦN BỔ SUNG]` Ảnh/GIF minh họa đặt tại `docs/images/` (hiện thư mục chưa tồn tại):
-- `docs/images/home-dashboard.png` — Trang chủ (thẻ Hôm nay, tiến độ kỹ năng, mục Đánh giá)
-- `docs/images/roadmap-stage.png` — Bản đồ lộ trình & Modal chi tiết Màn học theo phút/ngày
-- `docs/images/jlpt-reading.png` — Màn hình Đọc hiểu 2 cột hoặc Thi thử JLPT Full Test
-- `docs/images/admin-cms.png` — Bảng điều khiển Admin CMS (6 KPI & quản lý học liệu)
-
 ## Tính năng chính
 
 - **Lộ trình học theo nhịp ngày (`/roadmap`):** Chia giai đoạn học (Briefing, Lật thẻ, Nghe/Đọc, Chốt Màn 100%), tự co giãn số lượng từ, Kanji, ngữ pháp và số câu quiz theo mục tiêu 10–30 phút/ngày.
@@ -38,12 +30,12 @@ Nihongo is a personal full-stack web and PWA application built for Vietnamese le
 
 ```mermaid
 flowchart LR
-    Client["React 19 SPA + PWA\n(HashRouter · Redux · sw.js)"] -->|Email PBKDF2 / Google OAuth| Auth["Supabase Auth"]
-    Client -->|PostgREST + JWT (RLS)| DB["PostgreSQL (14 bảng)"]
-    Client -->|RPC: record_site_visit / stats| DB
-    Client -->|Self-test Push + Heartbeat| Edge["Deno Edge Function\nsend-study-reminders"]
-    Cron["External Cron\n(x-cron-secret)"] -->|POST định kỳ| Edge
-    Edge -->|VAPID Web Push| Client
+    Client["React 19 SPA + PWA\n(HashRouter · Redux · sw.js)"] -->|"Email PBKDF2 / Google OAuth"| Auth["Supabase Auth"]
+    Client -->|"PostgREST + JWT (RLS)"| DB["PostgreSQL (14 bảng)"]
+    Client -->|"RPC: record_site_visit / stats"| DB
+    Client -->|"Self-test Push + Heartbeat"| Edge["Deno Edge Function\nsend-study-reminders"]
+    Cron["External Cron\n(x-cron-secret)"] -->|"POST định kỳ"| Edge
+    Edge -->|"VAPID Web Push"| Client
 ```
 
 ## Điểm kỹ thuật đáng chú ý
@@ -99,7 +91,7 @@ Tạo `client/.env` từ `client/.env.example` (chỉ dùng khóa public phía c
 ## Kiểm thử và deploy
 
 - **Kiểm tra mã nguồn:** `npm run lint` (Oxlint) và `npm run build` (`tsc -b && vite build`) trong thư mục `client/`. Kiểm thử CRUD 5 bảng học liệu trực tiếp bằng công cụ `AdminMigrationTester` trong `/admin`.
-- **Deploy:** Workflow `.github/workflows/deploy.yml` tự động build `client/` bằng Node.js 22 và đẩy `client/dist/` lên GitHub Pages khi push vào nhánh `main`. `[CẦN BỔ SUNG]` Thiết lập GitHub Actions Secrets (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_VAPID_PUBLIC_KEY`) và chạy Cron ngoài gọi Edge Function `send-study-reminders` kèm header `x-cron-secret`.
+- **Deploy:** Workflow `.github/workflows/deploy.yml` tự động build `client/` bằng Node.js 22 và đẩy `client/dist/` lên GitHub Pages khi push vào nhánh `main`. Cần thiết lập GitHub Actions Secrets (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_VAPID_PUBLIC_KEY`); nếu sử dụng tính năng nhắc học định kỳ qua Edge Function `send-study-reminders`, cần cấu hình thêm dịch vụ Cron ngoài gọi endpoint kèm header `x-cron-secret`.
 
 ## Hạn chế hiện tại và hướng phát triển
 
