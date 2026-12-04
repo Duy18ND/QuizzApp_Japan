@@ -1,44 +1,107 @@
-# Nihongo 問 — Ứng dụng học tiếng Nhật JLPT (N5 – N3)
+# Nihongo – Web học tiếng Nhật JLPT N5–N3
 
-Ứng dụng web học tiếng Nhật toàn diện, hỗ trợ học offline/PWA và đồng bộ tiến độ đám mây qua Supabase.
+Ứng dụng web học tiếng Nhật và luyện thi JLPT N5–N3 (mở rộng khung dữ liệu N2–N1), hỗ trợ lộ trình cá nhân, đồng bộ đa thiết bị và thông báo nhắc học nền qua Supabase.
 
-- **Bản trực tuyến:** https://duy18nd.github.io/QuizzApp_Japan/
+Nihongo is a personal full-stack web and PWA application built for Vietnamese learners preparing for JLPT N5–N3, developed with AI-assisted workflows. It combines structured daily study roadmaps, Kanji stroke practice, a rule-based grammar exercise engine, JLPT mock tests, and an Admin CMS backed by Supabase PostgreSQL with Row-Level Security. The project is deployed statically to GitHub Pages with two-way multi-device synchronization and background Web Push reminders.
+
+**Liên kết:** [Live Demo](https://duy18nd.github.io/QuizzApp_Japan/) | [SRS](docs/SRS_Nihongo_App.md) | [Task](docs/Nihongo_Project_Management.xlsx)
+
+## Demo
+
+`[CẦN BỔ SUNG]` Ảnh/GIF minh họa đặt tại `docs/images/` (hiện thư mục chưa tồn tại):
+- `docs/images/home-dashboard.png` — Trang chủ (thẻ Hôm nay, tiến độ kỹ năng, mục Đánh giá)
+- `docs/images/roadmap-stage.png` — Bản đồ lộ trình & Modal chi tiết Màn học theo phút/ngày
+- `docs/images/jlpt-reading.png` — Màn hình Đọc hiểu 2 cột hoặc Thi thử JLPT Full Test
+- `docs/images/admin-cms.png` — Bảng điều khiển Admin CMS (6 KPI & quản lý học liệu)
 
 ## Tính năng chính
 
-- **Lộ trình học thông minh (`/roadmap`):** Theo dõi tiến độ hằng ngày theo giáo trình chuẩn (N5 – N3) hoặc tự tạo lộ trình cá nhân, đặt mục tiêu phút/ngày và ngày hoàn thành dự kiến.
-- **6 kỹ năng & luyện tập:** Từ vựng (flashcard, quiz, phát âm), Ngữ pháp, Luyện viết Kanji (`hanzi-writer`), Đọc hiểu, Nghe hiểu (Mondai 1–4) và Mini-game.
-- **Thi thử & công cụ:** Thi thử JLPT tính giờ, ôn câu sai & từ đánh dấu sao, xuất tài liệu học PDF qua hộp thoại in trình duyệt.
-- **Đồng bộ & nhắc học:** Đăng nhập Google / Email (Supabase Auth), sao lưu/khôi phục tiến độ `.json`, nhắc học qua Web Push / PWA & tải lịch `.ics` trong **Cài đặt**.
+- **Lộ trình học theo nhịp ngày (`/roadmap`):** Chia giai đoạn học (Briefing, Lật thẻ, Nghe/Đọc, Chốt Màn 100%), tự co giãn số lượng từ, Kanji, ngữ pháp và số câu quiz theo mục tiêu 10–30 phút/ngày.
+- **Luyện tập 5 kỹ năng & Mini-games:** Từ vựng (4 bộ giáo trình, Quiz, Flashcard), Ngữ pháp (động cơ sinh bài tập tự động & ôn câu sai), Kanji (`hanzi-writer` 3 chế độ viết nét), 6 Mini-games tính XP và Custom Studio.
+- **Luyện đề JLPT (`/jlpt/:moduleId`):** 9 phân hệ gồm Chữ Hán, Từ vựng, Ngữ pháp, Hái sao, Đọc hiểu 3 độ dài (bật/tắt Furigana), Nghe hiểu đa giọng và Thi thử bấm giờ.
+- **Công cụ học tập:** Tra từ Nhật–Việt trực tiếp khi bôi đen/chạm văn bản (`Intl.Segmenter`) và xuất tài liệu in PDF A4 cho Từ vựng, Ngữ pháp, Kanji.
+- **Xác thực & Đồng bộ đa thiết bị:** Bắt buộc đăng nhập (Email băm PBKDF2-SHA256 hoặc Google OAuth) để học và làm bài; tự gộp tiến độ giữa các thiết bị, nhắc học qua Web Push (VAPID) và lịch `.ics`.
+- **Admin CMS & Đánh giá cộng đồng (`/admin`):** Phân quyền 3 cấp (`USER`, `ADMIN`, `SUPER_ADMIN`) trên PostgreSQL RLS, quản trị 5 bảng học liệu, `audit_logs`, thống kê số người đăng nhập và lượt vào web.
 
-## Cài đặt & chạy local
+## Công nghệ sử dụng
 
-Yêu cầu **Node.js 22+**.
+| Công nghệ | Dùng để làm gì |
+| :--- | :--- |
+| React 19, TypeScript 6, Vite 8 | Xây dựng giao diện SPA, lazy-load 35 trang và tách chunk dữ liệu |
+| Tailwind CSS v4 | Hệ thống semantic tokens Light/Dark theme (`DESIGN.md`) |
+| Redux Toolkit, React Router v7 | Quản lý 6 state slices và điều hướng `HashRouter` cho static host |
+| Supabase (PostgreSQL, Auth, RLS, Edge Functions) | Lưu trữ 14 bảng dữ liệu bảo mật RLS, xác thực OAuth/Email, gửi Web Push |
+| `hanzi-writer`, Web Speech API, `Intl.Segmenter` | Luyện viết nét Kanji, phát âm hội thoại TTS và tách từ tra cứu tại client |
+| PWA Service Worker, `web-push`, GitHub Actions | Nhận thông báo nền khi đóng app và tự động deploy lên GitHub Pages |
+
+## Kiến trúc hệ thống
+
+```mermaid
+flowchart LR
+    Client["React 19 SPA + PWA\n(HashRouter · Redux · sw.js)"] -->|Email PBKDF2 / Google OAuth| Auth["Supabase Auth"]
+    Client -->|PostgREST + JWT (RLS)| DB["PostgreSQL (14 bảng)"]
+    Client -->|RPC: record_site_visit / stats| DB
+    Client -->|Self-test Push + Heartbeat| Edge["Deno Edge Function\nsend-study-reminders"]
+    Cron["External Cron\n(x-cron-secret)"] -->|POST định kỳ| Edge
+    Edge -->|VAPID Web Push| Client
+```
+
+## Điểm kỹ thuật đáng chú ý
+
+- **Vấn đề 1 — Xử lý Google OAuth trên `HashRouter` và In-App WebView:** GitHub Pages dùng `HashRouter` (`#/`) nên callback `#access_token=...` dễ gây lỗi 404, đồng thời Google chặn đăng nhập trong WebView (Zalo, Messenger, TikTok). **Cách giải quyết:** Tách fragment token trước khi router mount, lưu route đích vào `sessionStorage` để điều hướng lại sau đăng nhập và phát hiện WebView để hướng dẫn mở trình duyệt ngoài. **File:** `client/src/services/supabaseClient.ts`, `client/src/components/auth/ProtectedRoute.tsx`, `client/src/App.tsx`.
+- **Vấn đề 2 — Đồng bộ đa thiết bị và cô lập phiên học:** Dễ xảy ra ghi đè tiến độ giữa PC và điện thoại, rò rỉ dữ liệu `localStorage` khi đổi tài khoản, hoặc xung đột giọng đọc TTS giữa các hệ điều hành. **Cách giải quyết:** Xóa cache cục bộ khi đăng xuất/đổi user; gộp tiến độ bằng cách hợp tập từ gắn sao, lấy `max(wrong_count)` và tách riêng cấu hình giọng đọc theo từng máy. **File:** `client/src/services/sessionScope.ts`, `client/src/services/deviceSyncService.ts`, `client/src/services/deviceSyncMerge.ts`.
+- **Vấn đề 3 — Gửi Web Push khi đóng PWA trên iOS và tối ưu gói Font:** iOS ngắt HTTP request ngay khi người dùng vuốt tắt app trong lúc thử thông báo, còn `@fontsource/noto-sans-jp` mặc định nhân đôi dung lượng build với định dạng `.woff` cũ. **Cách giải quyết:** Edge Function dùng `EdgeRuntime.waitUntil()` để gửi push nền và dừng nhắc dựa trên `last_app_open_at`; Vite plugin loại bỏ `.woff` chỉ giữ `.woff2`. **File:** `supabase/functions/send-study-reminders/index.ts`, `client/vite.config.ts`.
+
+## Quy trình làm việc
+
+Dự án thực hiện theo quy trình cá nhân có tài liệu và công cụ kiểm chứng trong repo:
+`Đặc tả SRS (docs/SRS_Nihongo_App.md)` -> `Chia task WBS & Test Cases (docs/Nihongo_Project_Management.xlsx)` -> `Sinh dữ liệu & hỗ trợ code với AI (docs/prompts/generate_quiz_data.txt)` -> `Kiểm tra tĩnh (oxlint, tsc -b) & Tự kiểm thử CRUD (AdminMigrationTester)` -> `Deploy tự động (GitHub Actions -> GitHub Pages)`.
+*Lưu ý: Chưa có quy trình code review độc lập bởi người thứ hai và chưa có test runner tự động trong CI.*
+
+## Quản lý task
+
+Nguồn: `docs/Nihongo_Project_Management.xlsx` (sheet `02_WBS_Ke_Hoach` — 36 hạng mục, trạng thái 100% Hoàn thành):
+
+| Nhóm việc | Số task | Hoàn thành | Đang làm |
+| :--- | :---: | :---: | :---: |
+| GĐ 1–2: Kiến trúc, CSDL & Auth | 8 | 8 | 0 |
+| GĐ 3–4: Học liệu cốt lõi & Lộ trình | 10 | 10 | 0 |
+| GĐ 5–6: Luyện đề JLPT, Mini-games & Tiện ích | 9 | 9 | 0 |
+| GĐ 7–8: Đồng bộ PWA Push, Admin CMS, QA & Deploy | 9 | 9 | 0 |
+
+**Task tiêu biểu:**
+- `1.2` Thiết kế kiến trúc Redux Toolkit (6 slices) & HashRouter SPA — `Hoàn thành`
+- `2.1` Thiết kế Schema PostgreSQL, Index & Trigger bảo mật RLS — `Hoàn thành`
+- `3.5` Xây dựng thư viện 185 mẫu Ngữ pháp & Grammar Engine động — `Hoàn thành`
+- `4.2` Xây dựng Phiên học Mokumoku 6 chế độ & Boss Stage — `Hoàn thành`
+- `5.4` Xây dựng chế độ Thi thử Toàn bộ (Full Test có bấm giờ) — `Hoàn thành`
+- `6.1` Phát triển 6 Mini-games Arcade + Hệ thống XP & Đai võ đạo — `Hoàn thành`
+- `7.3` Cấu hình PWA Manifest, Service Worker & Edge Function Push — `Hoàn thành`
+- `8.1` Xây dựng Admin CMS 5 bảng học liệu + Batch Import/Export — `Hoàn thành`
+
+**Lỗi tồn đọng & việc còn lại:** Còn 2 cảnh báo `oxlint` (`react(purity)` với `Date.now()` trong `client/src/components/jlpt/JlptReadingView.tsx`); cần chạy thủ công các file trong `supabase/migrations_manual/` trên Supabase SQL Editor; dữ liệu cấp độ N2–N1 mới có khung Unit và 47 chữ Kanji.
+
+## Chạy local
+
+**Yêu cầu:** Node.js 22+ và npm.
 
 ```bash
 cd client
 npm install
+npm run dev
 ```
 
-Tạo file `client/.env` từ mẫu `client/.env.example` (tùy chọn; app vẫn chạy được ở chế độ offline nếu chưa cấu hình Supabase):
+Tạo `client/.env` từ `client/.env.example` (chỉ dùng khóa public phía client, không đưa `SUPABASE_SERVICE_ROLE_KEY` hay `VAPID_PRIVATE_KEY` vào frontend):
+- `VITE_SUPABASE_URL`: URL dự án Supabase.
+- `VITE_SUPABASE_ANON_KEY`: Public/Anon key của Supabase.
+- `VITE_VAPID_PUBLIC_KEY`: Khóa công khai VAPID cho Web Push (tùy chọn).
 
-```env
-VITE_SUPABASE_URL=<URL_SUPABASE_PROJECT>
-VITE_SUPABASE_ANON_KEY=<SUPABASE_PUBLISHABLE_OR_ANON_KEY>
-VITE_VAPID_PUBLIC_KEY=<VAPID_PUBLIC_KEY_OPTIONAL>
-```
+## Kiểm thử và deploy
 
-> **Lưu ý bảo mật:** Frontend (`client/.env`) chỉ được phép dùng public/publishable key (`VITE_*`). Tuyệt đối không đưa `SUPABASE_SERVICE_ROLE_KEY` hay `VAPID_PRIVATE_KEY` vào mã nguồn client.
+- **Kiểm tra mã nguồn:** `npm run lint` (Oxlint) và `npm run build` (`tsc -b && vite build`) trong thư mục `client/`. Kiểm thử CRUD 5 bảng học liệu trực tiếp bằng công cụ `AdminMigrationTester` trong `/admin`.
+- **Deploy:** Workflow `.github/workflows/deploy.yml` tự động build `client/` bằng Node.js 22 và đẩy `client/dist/` lên GitHub Pages khi push vào nhánh `main`. `[CẦN BỔ SUNG]` Thiết lập GitHub Actions Secrets (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_VAPID_PUBLIC_KEY`) và chạy Cron ngoài gọi Edge Function `send-study-reminders` kèm header `x-cron-secret`.
 
-Các lệnh thường dùng trong thư mục `client/`:
+## Hạn chế hiện tại và hướng phát triển
 
-```bash
-npm run dev      # Chạy server phát triển (Vite)
-npm run build    # Kiểm tra TypeScript & build production ra client/dist/
-npm run lint     # Kiểm tra code bằng Oxlint
-npm run preview  # Xem trước bản build production
-```
-
-## Triển khai (Deploy)
-
-Workflow `.github/workflows/deploy.yml` tự động build `client/` và deploy `client/dist/` lên **GitHub Pages** mỗi khi push code lên nhánh `main` (cần cấu hình `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_VAPID_PUBLIC_KEY` trong GitHub Actions Secrets).
+- **Hạn chế:** Chưa có bộ kiểm thử tự động (Vitest / Playwright E2E) chạy trong CI; tính năng học và làm bài yêu cầu đăng nhập khi có cấu hình Supabase; nội dung N2–N1 chưa đầy đủ; Audio nghe hiểu dùng Web Speech API nên phụ thuộc giọng đọc có sẵn trên thiết bị.
+- **Hướng phát triển:** Bổ sung unit test cho `grammarEngine` và E2E test cho luồng đăng nhập/làm bài; hoàn thiện học liệu N2–N1; xử lý 2 cảnh báo `oxlint` ở `JlptReadingView.tsx` và thu âm/chuẩn hóa audio tĩnh cho các bài Nghe hiểu.
