@@ -262,7 +262,7 @@ async function handleRequest(req: Request): Promise<Response> {
     : /^(mailto:|https?:\/\/)/i.test(rawVapidSubject)
       ? rawVapidSubject
       : `mailto:${rawVapidSubject}`;
-  const appBaseUrl = Deno.env.get('APP_BASE_URL') ?? 'https://duy18nd.github.io/QuizzApp_Japan';
+  const appBaseUrl = Deno.env.get('APP_BASE_URL') ?? 'https://duy18nd.github.io/QuizApp_Japan';
 
   if (!supabaseUrl || !serviceKey || !vapidPublicKey || !vapidPrivateKey) {
     return jsonResponse({ error: 'Missing SUPABASE or VAPID environment secrets' }, 500);
