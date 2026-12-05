@@ -26,7 +26,7 @@ RPC (chỉ tài khoản đã đăng nhập gọi được):
 
 | Hàm | Trả về | Lỗi |
 |---|---|---|
-| `publish_shared_roadmap(p_payload jsonb)` | Mã (`text`). Lộ trình đã có mã thì cập nhật nội dung, trả lại mã cũ | `invalid payload`, `payload too large` (> 1 MB), `too many shared roadmaps` (> 50 mã mỗi người) |
+| `publish_shared_roadmap(p_payload jsonb)` | Mã (`text`). Lộ trình đã có mã thì trả lại mã cũ, chỉ ghi nội dung mới khi có thay đổi ngoài trường `at` | `invalid payload`, `payload too large` (> 1 MB), `too many shared roadmaps` (> 50 mã mỗi người) |
 | `get_shared_roadmap(p_code text)` | `{ code, payload, updatedAt }` hoặc `null`. Nhận cả chữ thường, gạch ngang, khoảng trắng | |
 
 Quyền (RLS):
@@ -51,6 +51,8 @@ Quyền (RLS):
    - Thành công: hộp chia sẻ hiện **mã ngắn** dạng `XXXX-XXXX` và link `#/roadmap?code=XXXXXXXX`.
    - Lỗi (mất mạng, chưa chạy SQL, quá 1 MB, quá 50 mã): chỉ hiện mã và link dài như hiện nay, kèm một dòng lý do ngắn.
 3. Trong hộp chia sẻ có nút **Ngừng chia sẻ**: xóa dòng của mã đó. Học viên đã nhập vẫn giữ bản của họ nhưng không nhận cập nhật nữa.
+4. Mở lại hộp chia sẻ mà lộ trình không đổi thì phiên bản giữ nguyên, học viên không thấy nút cập nhật.
+5. Xóa lộ trình thì mã của nó cũng bị xóa (cần có mạng).
 
 ## 4. App: nhập mã (task 7)
 

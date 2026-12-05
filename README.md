@@ -11,6 +11,7 @@ Nihongo is a personal full-stack web and PWA application built for Vietnamese le
 - **Lộ trình học theo nhịp ngày (`/roadmap`):** Chia giai đoạn học (Briefing, Lật thẻ, Nghe/Đọc, Chốt Màn 100%), tự co giãn số lượng từ, Kanji, ngữ pháp và số câu quiz theo mục tiêu 10–30 phút/ngày.
 - **Luyện tập 5 kỹ năng & Mini-games:** Từ vựng (4 bộ giáo trình, Quiz, Flashcard), Ngữ pháp (động cơ sinh bài tập tự động & ôn câu sai), Kanji (`hanzi-writer` 3 chế độ viết nét), 6 Mini-games tính XP và Custom Studio.
 - **Luyện đề JLPT (`/jlpt/:moduleId`):** 9 phân hệ gồm Chữ Hán, Từ vựng, Ngữ pháp, Hái sao, Đọc hiểu 3 độ dài (bật/tắt Furigana), Nghe hiểu đa giọng và Thi thử bấm giờ.
+- **Dành cho gia sư (miễn phí):** Chia sẻ lộ trình kèm bài tự soạn bằng mã ngắn hoặc link; học viên bấm cập nhật để nhận bản mới mà vẫn giữ tiến độ; học viên đồng ý gửi thì gia sư xem được màn đã học, điểm quiz và câu sai.
 - **Công cụ học tập:** Tra từ Nhật–Việt trực tiếp khi bôi đen/chạm văn bản (`Intl.Segmenter`) và xuất tài liệu in PDF A4 cho Từ vựng, Ngữ pháp, Kanji.
 - **Xác thực & Đồng bộ đa thiết bị:** Bắt buộc đăng nhập (Email băm PBKDF2-SHA256 hoặc Google OAuth) để học và làm bài; tự gộp tiến độ giữa các thiết bị, nhắc học qua Web Push (VAPID) và lịch `.ics`.
 - **Admin CMS & Đánh giá cộng đồng (`/admin`):** Phân quyền 3 cấp (`USER`, `ADMIN`, `SUPER_ADMIN`) trên PostgreSQL RLS, quản trị 5 bảng học liệu, `audit_logs`, thống kê số người đăng nhập và lượt vào web.
@@ -22,7 +23,7 @@ Nihongo is a personal full-stack web and PWA application built for Vietnamese le
 | React 19, TypeScript 6, Vite 8 | Xây dựng giao diện SPA, lazy-load 35 trang và tách chunk dữ liệu |
 | Tailwind CSS v4 | Hệ thống semantic tokens Light/Dark theme (`DESIGN.md`) |
 | Redux Toolkit, React Router v7 | Quản lý 6 state slices và điều hướng `HashRouter` cho static host |
-| Supabase (PostgreSQL, Auth, RLS, Edge Functions) | Lưu trữ 14 bảng dữ liệu bảo mật RLS, xác thực OAuth/Email, gửi Web Push |
+| Supabase (PostgreSQL, Auth, RLS, Edge Functions) | Lưu trữ 16 bảng dữ liệu bảo mật RLS, xác thực OAuth/Email, gửi Web Push |
 | `hanzi-writer`, Web Speech API, `Intl.Segmenter` | Luyện viết nét Kanji, phát âm hội thoại TTS và tách từ tra cứu tại client |
 | PWA Service Worker, `web-push`, GitHub Actions | Nhận thông báo nền khi đóng app và tự động deploy lên GitHub Pages |
 
@@ -31,7 +32,7 @@ Nihongo is a personal full-stack web and PWA application built for Vietnamese le
 ```mermaid
 flowchart LR
     Client["React 19 SPA + PWA\n(HashRouter · Redux · sw.js)"] -->|"Email PBKDF2 / Google OAuth"| Auth["Supabase Auth"]
-    Client -->|"PostgREST + JWT (RLS)"| DB["PostgreSQL (14 bảng)"]
+    Client -->|"PostgREST + JWT (RLS)"| DB["PostgreSQL (16 bảng)"]
     Client -->|"RPC: record_site_visit / stats"| DB
     Client -->|"Self-test Push + Heartbeat"| Edge["Deno Edge Function\nsend-study-reminders"]
     Cron["External Cron\n(x-cron-secret)"] -->|"POST định kỳ"| Edge
@@ -90,6 +91,8 @@ cd client
 npm install
 npm run dev
 ```
+
+**Database:** dự án Supabase mới chạy `supabase/schema.sql`. Dự án đã có sẵn thì chạy thêm trong SQL Editor, đúng thứ tự: `supabase/migrations_manual/add_shared_roadmaps.sql` rồi `add_roadmap_members.sql`. Chưa chạy hai file này thì app vẫn chia sẻ bằng mã dài và ẩn phần gửi tiến độ cho gia sư.
 
 ## Kiểm thử và deploy
 
