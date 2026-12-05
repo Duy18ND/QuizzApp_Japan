@@ -68,6 +68,33 @@ export async function fetchSharedRoadmap(code: string): Promise<FetchResult> {
   }
 }
 
+/** The code of the caller's own roadmap, without publishing anything. */
+export async function findOwnShareCode(
+  sourceId: string,
+  userId: string,
+): Promise<{ status: 'ok'; code: string | null } | { status: 'error' }> {
+  if (!supabase) return { status: 'error' };
+  try {
+    const { data, error } = await supabase
+      .from('shared_roadmaps')
+      .select('code')
+      .eq('owner_id', userId)
+      .eq('source_id', sourceId)
+      .abortSignal(timeoutSignal())
+      .maybeSingle();
+    if (error) return { status: 'error' };
+    return { status: 'ok', code: isShortShareCode(data?.code) ? data.code : null };
+  } catch {
+    return { status: 'error' };
+  }
+}
+
+/** Used when the author deletes a roadmap, so its code does not live on. */
+export async function stopSharingDeletedRoadmap(sourceId: string, userId: string): Promise<void> {
+  const own = await findOwnShareCode(sourceId, userId);
+  if (own.status === 'ok' && own.code) await stopSharingRoadmap(own.code);
+}
+
 /** Deletes the caller's own code; learners keep the copy they imported. */
 export async function stopSharingRoadmap(code: string): Promise<boolean> {
   if (!supabase) return false;

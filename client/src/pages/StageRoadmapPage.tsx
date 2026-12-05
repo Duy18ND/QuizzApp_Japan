@@ -27,6 +27,7 @@ import {
   Trash2,
   Trophy,
   Unlock,
+  Users,
 } from 'lucide-react';
 import {
   buildStageBriefing,
@@ -151,10 +152,14 @@ import {
   formatShortShareCode,
   parseShortShareCode,
   publishSharedRoadmap,
+  stopSharingDeletedRoadmap,
   stopSharingRoadmap,
   type FetchResult,
 } from '../services/sharedRoadmapService';
 import { useSharedRoadmapLatestAt } from '../hooks/useSharedRoadmapLatestAt';
+import { LearnerShareControl } from '../components/roadmap/LearnerShareControl';
+import { RoadmapMembersModal } from '../components/roadmap/RoadmapMembersModal';
+import { removeRoadmapMember } from '../services/roadmapReportService';
 import {
   CUSTOM_STUDIO_SYNC_EVENT,
   loadCustomStudioState,
@@ -235,6 +240,7 @@ export const StageRoadmapPage: React.FC = () => {
   >({ status: 'loading' });
   const [confirmStopShare, setConfirmStopShare] = useState(false);
   const shareRequestRef = useRef(0);
+  const [membersPlan, setMembersPlan] = useState<CustomRoadmapConfig | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryLevelFilter, setGalleryLevelFilter] = useState<'ALL' | 'N5' | 'N4' | 'N3'>('ALL');
   // `?new=wizard` / `?new=quiz` (links from the Studio page) open the creators directly
@@ -716,6 +722,12 @@ export const StageRoadmapPage: React.FC = () => {
   };
 
   const handleDeleteCustomRoadmap = (roadmapId: string) => {
+    const removed = roadmapState.customRoadmaps.find((item) => item.id === roadmapId);
+    if (user) {
+      // its own code stops working; a joined roadmap stops receiving this learner's progress
+      void stopSharingDeletedRoadmap(roadmapId, user.id);
+      if (removed?.sharedCode) void removeRoadmapMember(removed.sharedCode, user.id);
+    }
     const remaining = roadmapState.customRoadmaps.filter((item) => item.id !== roadmapId);
     const nextActive = remaining[0] ?? null;
     updateState({
@@ -844,8 +856,9 @@ export const StageRoadmapPage: React.FC = () => {
 
   const importSharedRoadmap = (decoded: DecodedRoadmapShare) => {
     // read the stored copy: an update from the server arrives after this render
+    const stored = loadStageRoadmapState(user?.id);
     const result = applySharedRoadmapImport({
-      state: loadStageRoadmapState(user?.id),
+      state: stored,
       studio: loadCustomStudioState(user?.id),
       decoded,
       now: Date.now(),
@@ -859,6 +872,11 @@ export const StageRoadmapPage: React.FC = () => {
     }
     updateState(result.state);
     setViewTab('custom');
+    const oldCode = stored.customRoadmaps.find((item) => item.id === result.plan.id)?.sharedCode;
+    if (user && oldCode && oldCode !== result.plan.sharedCode) {
+      // the roadmap now follows another code: withdraw what was sent under the old one
+      void removeRoadmapMember(oldCode, user.id);
+    }
     if (result.outcome === 'same') {
       toast({ title: 'Lộ trình đã là bản mới nhất', tone: 'info' });
       return;
@@ -1280,6 +1298,12 @@ export const StageRoadmapPage: React.FC = () => {
                         onSelect: handleClickShareRoadmap,
                       },
                       {
+                        id: 'members',
+                        label: 'Học viên',
+                        icon: <Users className="size-4" aria-hidden />,
+                        onSelect: () => setMembersPlan(roadmapState.customConfig),
+                      },
+                      {
                         id: 'export-json',
                         label: 'Xuất file JSON',
                         icon: <FileJson className="size-4" aria-hidden />,
@@ -1339,18 +1363,23 @@ export const StageRoadmapPage: React.FC = () => {
                 </Chip>
               ))}
             </div>
-            {sharedUpdateAvailable && (
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                disabled={updatingShared}
-                leftIcon={<Download className="size-4" aria-hidden />}
-                onClick={() => void handleUpdateSharedRoadmap()}
-              >
-                Cập nhật lộ trình
-              </Button>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {sharedUpdateAvailable && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  disabled={updatingShared}
+                  leftIcon={<Download className="size-4" aria-hidden />}
+                  onClick={() => void handleUpdateSharedRoadmap()}
+                >
+                  Cập nhật lộ trình
+                </Button>
+              )}
+              {user && activeSharedPlan?.sharedCode && (
+                <LearnerShareControl key={activeSharedPlan.id} plan={activeSharedPlan} userId={user.id} />
+              )}
+            </div>
           </div>
         )}
 
@@ -2950,6 +2979,15 @@ export const StageRoadmapPage: React.FC = () => {
         </div>
       </Modal>
 
+      {membersPlan && user && (
+        <RoadmapMembersModal
+          planId={membersPlan.id}
+          planName={membersPlan.name}
+          userId={user.id}
+          onClose={() => setMembersPlan(null)}
+        />
+      )}
+
       {/* Share Custom Roadmap Modal */}
       <Modal
         open={shareModalOpen}
@@ -3072,7 +3110,7 @@ export const StageRoadmapPage: React.FC = () => {
         onClose={() => setDeleteConfirmRoadmap(null)}
         size="sm"
         title="Xóa lộ trình riêng này?"
-        description="Bài tự tạo của bạn vẫn được giữ lại."
+        description="Bài tự tạo của bạn vẫn được giữ lại. Mã chia sẻ của lộ trình sẽ ngừng hoạt động."
         footer={
           <>
             <Button

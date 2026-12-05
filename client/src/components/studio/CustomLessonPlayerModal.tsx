@@ -15,7 +15,9 @@ import { Badge, Button, Card, Modal } from '../ui';
 import { AudioSpeechPlayer } from '../jlpt/AudioSpeechPlayer';
 import { buttonStyles } from '../ui/styles';
 import { cn } from '../../lib/cn';
+import { useAuth } from '../../context/auth-context';
 import type { CustomLesson } from '../../services/customStudioService';
+import { recordLessonResult } from '../../services/lessonResultService';
 import { shuffleArray } from '../../utils/shuffle';
 import { parseCustomDialogueLines, speakJapanese } from '../../utils/tts';
 
@@ -43,6 +45,8 @@ export const CustomLessonPlayerModal: React.FC<CustomLessonPlayerModalProps> = (
   const [quizScore, setQuizScore] = useState(0);
   const [quizSeed, setQuizSeed] = useState(0);
   const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
+  const [wrongQuestions, setWrongQuestions] = useState<string[]>([]);
+  const { user } = useAuth();
 
   if (lesson && lesson.id !== activeLessonId) {
     setActiveLessonId(lesson.id);
@@ -54,6 +58,7 @@ export const CustomLessonPlayerModal: React.FC<CustomLessonPlayerModalProps> = (
     setPickedOptionIndex(null);
     setShowScript(false);
     setQuizScore(0);
+    setWrongQuestions([]);
     setQuizSeed((s) => s + 1);
   }
 
@@ -125,6 +130,7 @@ export const CustomLessonPlayerModal: React.FC<CustomLessonPlayerModalProps> = (
     setPickedOption(null);
     setPickedOptionIndex(null);
     setQuizScore(0);
+    setWrongQuestions([]);
     setQuizSeed((s) => s + 1);
   };
 
@@ -341,6 +347,7 @@ export const CustomLessonPlayerModal: React.FC<CustomLessonPlayerModalProps> = (
                         onClick={() => {
                           setPickedOptionIndex(idx);
                           if (isCorrect) setQuizScore((s) => s + 1);
+                          else setWrongQuestions((list) => [...list, currentAuthoredQuiz.prompt]);
                         }}
                         className={cn(
                           'flex min-h-[52px] cursor-pointer items-center justify-between gap-2 rounded-xl border-2 px-3.5 py-2.5 text-left text-sm font-semibold transition-colors',
@@ -383,6 +390,9 @@ export const CustomLessonPlayerModal: React.FC<CustomLessonPlayerModalProps> = (
                         size="sm"
                         rightIcon={<ArrowRight className="size-4" aria-hidden />}
                         onClick={() => {
+                          if (user && lesson && quizIndex + 1 >= authoredQuizItems.length) {
+                            recordLessonResult(user.id, lesson, quizScore, authoredQuizItems.length, wrongQuestions);
+                          }
                           setPickedOptionIndex(null);
                           setShowScript(false);
                           setQuizIndex((i) => i + 1);
@@ -419,6 +429,7 @@ export const CustomLessonPlayerModal: React.FC<CustomLessonPlayerModalProps> = (
                   setQuizIndex(0);
                   setPickedOption(null);
                   setQuizScore(0);
+                  setWrongQuestions([]);
                 }}
               >
                 Quiz nhanh ({studyItems.length} câu)
@@ -560,6 +571,11 @@ export const CustomLessonPlayerModal: React.FC<CustomLessonPlayerModalProps> = (
                         onClick={() => {
                           setPickedOption(opt);
                           if (isCorrect) setQuizScore((s) => s + 1);
+                          const missed = isCorrect ? wrongQuestions : [...wrongQuestions, currentQuiz.item.front];
+                          setWrongQuestions(missed);
+                          if (user && lesson && quizIndex + 1 >= quizQuestions.length) {
+                            recordLessonResult(user.id, lesson, quizScore + (isCorrect ? 1 : 0), quizQuestions.length, missed);
+                          }
                           window.setTimeout(() => {
                             setPickedOption(null);
                             setQuizIndex((i) => i + 1);

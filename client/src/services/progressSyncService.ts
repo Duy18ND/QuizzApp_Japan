@@ -328,4 +328,6 @@ export async function pushRestoredProgressToCloud(userId: string): Promise<void>
 export async function clearAllCloudAccountData(userId: string): Promise<void> {
   await deleteAllAccountProgressDirectFromSupabase(userId);
   saveQuizHistory([], userId);
+  const { clearAllRoadmapReports } = await import('./roadmapReportService');
+  await clearAllRoadmapReports(userId);
 }

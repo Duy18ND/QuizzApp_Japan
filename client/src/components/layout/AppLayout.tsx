@@ -124,6 +124,21 @@ export const AppLayout: React.FC = () => {
     };
   }, [status, user?.id]);
 
+  // Learners who joined a shared roadmap send its progress to the author
+  useEffect(() => {
+    if (status !== 'authenticated' || !user?.id) return;
+    const userId = user.id;
+    let cancelled = false;
+    let stop: (() => void) | undefined;
+    void import('../../services/roadmapReportService').then(({ startRoadmapReportSync }) => {
+      if (!cancelled) stop = startRoadmapReportSync(userId);
+    });
+    return () => {
+      cancelled = true;
+      stop?.();
+    };
+  }, [status, user?.id]);
+
   // Opening the app (or coming back to it) stops "nhắc lại đến khi mở app" reminders on the server
   useEffect(() => {
     if (status !== 'authenticated' || !user?.id) return;
