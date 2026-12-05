@@ -75,18 +75,21 @@ Nguồn: `docs/Nihongo_Project_Management.xlsx` (sheet `02_WBS_Ke_Hoach` — 36 
 
 ## Chạy local
 
-**Yêu cầu:** Node.js 22+ và npm.
+**Yêu cầu:** Node.js 22+, npm và trình duyệt hiện đại. **Không cần GPU** — ứng dụng chạy thuần trên CPU/trình duyệt (bộ sinh câu hỏi ngữ pháp dùng rule-based, không chạy mô hình AI cục bộ).
+
+1. Tạo `client/.env` từ `client/.env.example` (chỉ dùng khóa public phía client, không đưa `SUPABASE_SERVICE_ROLE_KEY` hay `VAPID_PRIVATE_KEY` vào frontend):
+   - `VITE_SUPABASE_URL`: URL dự án Supabase.
+   - `VITE_SUPABASE_ANON_KEY`: Public/Anon key của Supabase.
+   - `VITE_VAPID_PUBLIC_KEY`: Khóa công khai VAPID cho Web Push (tùy chọn).
+   *(Lưu ý: nếu chưa cấu hình Supabase hoặc chưa chạy `supabase/schema.sql`, chạy local chỉ xem được Trang chủ vì các trang học/làm bài yêu cầu đăng nhập.)*
+
+2. Cài đặt và khởi chạy dev server (mở `http://localhost:5173/QuizApp_Japan/`):
 
 ```bash
 cd client
 npm install
 npm run dev
 ```
-
-Tạo `client/.env` từ `client/.env.example` (chỉ dùng khóa public phía client, không đưa `SUPABASE_SERVICE_ROLE_KEY` hay `VAPID_PRIVATE_KEY` vào frontend):
-- `VITE_SUPABASE_URL`: URL dự án Supabase.
-- `VITE_SUPABASE_ANON_KEY`: Public/Anon key của Supabase.
-- `VITE_VAPID_PUBLIC_KEY`: Khóa công khai VAPID cho Web Push (tùy chọn).
 
 ## Kiểm thử và deploy
 
