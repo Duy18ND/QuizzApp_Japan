@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -27,6 +27,7 @@ import {
   Trash2,
   Trophy,
   Unlock,
+  Users,
 } from 'lucide-react';
 import {
   buildStageBriefing,
@@ -106,7 +107,9 @@ import {
   type BrowserNotificationState,
 } from '../services/pwaReminderService';
 import {
+  applySharedRoadmapImport,
   buildCurriculumTaskCatalog,
+  buildRoadmapSharePayload,
   calculateRoadmapForecast,
   cloneFixedRoadmapToCustom,
   completeStageAndUnlockNext,
@@ -115,9 +118,9 @@ import {
   DAILY_PACE_PRESETS,
   DAILY_STAGE_ACTIVITY_SYNC_EVENT,
   decodeRoadmapShareCode,
+  decodeRoadmapSharePayload,
   deriveAutoCompletedSkillsToday,
   encodeRoadmapShareCode,
-  extractBundledStudioLessonsFromShareCode,
   formatMmSs,
   formatShortDayMonth,
   generateStageMap,
@@ -127,15 +130,15 @@ import {
   getRecommendedFixedStageCount,
   getStageCountForDailyMinutes,
   isDailyEnforcementPending,
-  isProCreatorUnlocked,
   isStageUnlocked,
   loadDailyStageMetrics,
   loadStageRoadmapState,
+  previewSharedRoadmapImport,
   saveStageRoadmapState,
-  setProCreatorDemoUnlocked,
   STAGE_ROADMAP_SYNC_EVENT,
   STAGE_SKILL_META,
   type CustomRoadmapConfig,
+  type DecodedRoadmapShare,
   type RepeatMinutesOption,
   type RoadmapMode,
   type RoadmapStage,
@@ -144,6 +147,19 @@ import {
   type TotalStagesOption,
   type UserStageRoadmapState,
 } from '../services/stageRoadmapService';
+import {
+  fetchSharedRoadmap,
+  formatShortShareCode,
+  parseShortShareCode,
+  publishSharedRoadmap,
+  stopSharingDeletedRoadmap,
+  stopSharingRoadmap,
+  type FetchResult,
+} from '../services/sharedRoadmapService';
+import { useSharedRoadmapLatestAt } from '../hooks/useSharedRoadmapLatestAt';
+import { LearnerShareControl } from '../components/roadmap/LearnerShareControl';
+import { RoadmapMembersModal } from '../components/roadmap/RoadmapMembersModal';
+import { removeRoadmapMember } from '../services/roadmapReportService';
 import {
   CUSTOM_STUDIO_SYNC_EVENT,
   loadCustomStudioState,
@@ -208,13 +224,23 @@ export const StageRoadmapPage: React.FC = () => {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [scheduleModalOpen, setScheduleModalOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(() =>
-    Boolean(searchParams.get('import')),
+    Boolean(searchParams.get('code') || searchParams.get('import')),
   );
   const [importCodeInput, setImportCodeInput] = useState(
-    () => searchParams.get('import') ?? '',
+    () => searchParams.get('code') ?? searchParams.get('import') ?? '',
   );
+  const [remoteImport, setRemoteImport] = useState<{ key: string; result: FetchResult } | null>(null);
+  const [remoteImportRetry, setRemoteImportRetry] = useState(0);
+  const [updatingShared, setUpdatingShared] = useState(false);
   const [shareModalOpen, setShareModalOpen] = useState(false);
-  const [proPaywallOpen, setProPaywallOpen] = useState(false);
+  /** Snapshot of what the open share dialog published. */
+  const [sharePayload, setSharePayload] = useState<Record<string, unknown> | null>(null);
+  const [shareState, setShareState] = useState<
+    { status: 'loading' | 'stopped' } | { status: 'short'; code: string } | { status: 'long'; reason: string }
+  >({ status: 'loading' });
+  const [confirmStopShare, setConfirmStopShare] = useState(false);
+  const shareRequestRef = useRef(0);
+  const [membersPlan, setMembersPlan] = useState<CustomRoadmapConfig | null>(null);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryLevelFilter, setGalleryLevelFilter] = useState<'ALL' | 'N5' | 'N4' | 'N3'>('ALL');
   // `?new=wizard` / `?new=quiz` (links from the Studio page) open the creators directly
@@ -234,10 +260,11 @@ export const StageRoadmapPage: React.FC = () => {
   );
 
   useEffect(() => {
-    if (searchParams.get('create') === '1' || searchParams.get('import') || searchParams.get('stage')) {
+    if (['create', 'import', 'code', 'stage'].some((key) => searchParams.has(key))) {
       const next = new URLSearchParams(searchParams);
       next.delete('create');
       next.delete('import');
+      next.delete('code');
       next.delete('stage');
       setSearchParams(next, { replace: true });
     }
@@ -695,6 +722,12 @@ export const StageRoadmapPage: React.FC = () => {
   };
 
   const handleDeleteCustomRoadmap = (roadmapId: string) => {
+    const removed = roadmapState.customRoadmaps.find((item) => item.id === roadmapId);
+    if (user) {
+      // its own code stops working; a joined roadmap stops receiving this learner's progress
+      void stopSharingDeletedRoadmap(roadmapId, user.id);
+      if (removed?.sharedCode) void removeRoadmapMember(removed.sharedCode, user.id);
+    }
     const remaining = roadmapState.customRoadmaps.filter((item) => item.id !== roadmapId);
     const nextActive = remaining[0] ?? null;
     updateState({
@@ -733,84 +766,164 @@ export const StageRoadmapPage: React.FC = () => {
     [activeBook.id, activeLevel, cmsSnapshot, user?.id],
   );
 
-  const proUnlocked = useMemo(
-    () =>
-      syncVersion >= 0
-        ? isProCreatorUnlocked(user?.id, user?.role)
-        : isProCreatorUnlocked(user?.id, user?.role),
-    [syncVersion, user?.id, user?.role],
+  const longShareCode = useMemo(
+    () => (shareState.status === 'long' && sharePayload ? encodeRoadmapShareCode(sharePayload) : ''),
+    [sharePayload, shareState.status],
   );
+  const shareCodeText =
+    shareState.status === 'short' ? formatShortShareCode(shareState.code) : longShareCode;
+  const shareQuery =
+    shareState.status === 'short'
+      ? `code=${shareState.code}`
+      : longShareCode
+        ? `import=${encodeURIComponent(longShareCode)}`
+        : '';
+  const shareUrl =
+    shareQuery && typeof window !== 'undefined'
+      ? `${window.location.origin}${window.location.pathname}#/roadmap?${shareQuery}`
+      : '';
 
-  const activeShareCode = useMemo(() => {
-    if (!roadmapState.customConfig) return '';
-    return encodeRoadmapShareCode(
-      roadmapState.customConfig,
-      user?.displayName,
-      studioState.lessons,
-    );
-  }, [roadmapState.customConfig, studioState.lessons, user?.displayName]);
+  const importShortCode = parseShortShareCode(importCodeInput);
+  const remoteImportKey = importShortCode ? `${importShortCode}:${remoteImportRetry}` : '';
+  const remoteImportResult = remoteImport?.key === remoteImportKey ? remoteImport.result : null;
 
-  const activeShareUrl = useMemo(() => {
-    if (!activeShareCode || typeof window === 'undefined') return '';
-    return `${window.location.origin}${window.location.pathname}#/roadmap?import=${encodeURIComponent(activeShareCode)}`;
-  }, [activeShareCode]);
+  useEffect(() => {
+    if (!importModalOpen || !importShortCode) return;
+    let cancelled = false;
+    void fetchSharedRoadmap(importShortCode).then((result) => {
+      if (!cancelled) setRemoteImport({ key: remoteImportKey, result });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [importModalOpen, importShortCode, remoteImportKey]);
 
-  const decodedImportPreview = useMemo(
-    () => decodeRoadmapShareCode(importCodeInput),
-    [importCodeInput],
-  );
+  const decodedImportPreview = useMemo(() => {
+    if (!importShortCode) return decodeRoadmapShareCode(importCodeInput);
+    return remoteImportResult?.status === 'found'
+      ? decodeRoadmapSharePayload(remoteImportResult.payload, todayKey, importShortCode)
+      : null;
+  }, [importCodeInput, importShortCode, remoteImportResult, todayKey]);
+
+  const importOutcome = decodedImportPreview
+    ? previewSharedRoadmapImport(roadmapState, decodedImportPreview)
+    : null;
+
+  const importProblem = !importCodeInput.trim() || decodedImportPreview
+    ? null
+    : !importShortCode || remoteImportResult?.status === 'found'
+      ? 'Mã chưa đúng định dạng'
+      : remoteImportResult?.status === 'missing'
+        ? 'Không tìm thấy mã'
+        : remoteImportResult?.status === 'error'
+          ? 'Không tải được mã, thử lại sau'
+          : null;
 
   const handleClickShareRoadmap = () => {
     if (!roadmapState.customConfig) return;
-    if (!proUnlocked) {
-      setProPaywallOpen(true);
+    const payload = buildRoadmapSharePayload(
+      roadmapState.customConfig,
+      Date.now(),
+      user?.displayName,
+      studioState.lessons,
+    );
+    const request = ++shareRequestRef.current;
+    setSharePayload(payload);
+    setShareState({ status: 'loading' });
+    setConfirmStopShare(false);
+    setShareModalOpen(true);
+    void publishSharedRoadmap(payload).then((result) => {
+      if (shareRequestRef.current !== request) return;
+      setShareState(
+        result.ok ? { status: 'short', code: result.code } : { status: 'long', reason: result.reason },
+      );
+    });
+  };
+
+  const handleStopSharing = async () => {
+    if (shareState.status !== 'short') return;
+    if (!confirmStopShare) {
+      setConfirmStopShare(true);
       return;
     }
-    setShareModalOpen(true);
+    const request = shareRequestRef.current;
+    const stopped = await stopSharingRoadmap(shareState.code);
+    if (shareRequestRef.current !== request) return;
+    setConfirmStopShare(false);
+    if (stopped) setShareState({ status: 'stopped' });
+    else toast({ title: 'Chưa ngừng chia sẻ được, thử lại sau', tone: 'warning' });
+  };
+
+  const importSharedRoadmap = (decoded: DecodedRoadmapShare) => {
+    // read the stored copy: an update from the server arrives after this render
+    const stored = loadStageRoadmapState(user?.id);
+    const result = applySharedRoadmapImport({
+      state: stored,
+      studio: loadCustomStudioState(user?.id),
+      decoded,
+      now: Date.now(),
+    });
+    if (result.outcome === 'older') {
+      toast({ title: 'Mã này cũ hơn bản bạn đang có', tone: 'warning' });
+      return;
+    }
+    if (result.lessonsAdded + result.lessonsUpdated > 0) {
+      saveCustomStudioState(result.studio, user?.id);
+    }
+    updateState(result.state);
+    setViewTab('custom');
+    const oldCode = stored.customRoadmaps.find((item) => item.id === result.plan.id)?.sharedCode;
+    if (user && oldCode && oldCode !== result.plan.sharedCode) {
+      // the roadmap now follows another code: withdraw what was sent under the old one
+      void removeRoadmapMember(oldCode, user.id);
+    }
+    if (result.outcome === 'same') {
+      toast({ title: 'Lộ trình đã là bản mới nhất', tone: 'info' });
+      return;
+    }
+    const lessonChanges = [
+      result.lessonsAdded > 0 ? `${result.lessonsAdded} bài mới` : '',
+      result.lessonsUpdated > 0 ? `${result.lessonsUpdated} bài sửa` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+    const verb = result.outcome === 'updated' ? 'Đã cập nhật' : 'Đã nhập';
+    toast({
+      title: `${verb} lộ trình "${result.plan.name}"${lessonChanges ? ` (${lessonChanges})` : ''}`,
+      tone: 'success',
+    });
   };
 
   const handleImportSharedRoadmap = () => {
-    const parsed = decodeRoadmapShareCode(importCodeInput);
-    if (!parsed) {
+    if (!decodedImportPreview) return;
+    setImportModalOpen(false);
+    setImportCodeInput('');
+    setRemoteImportRetry((n) => n + 1);
+    importSharedRoadmap(decodedImportPreview);
+  };
+
+  const activeSharedPlan = viewTab === 'custom' ? roadmapState.customConfig : null;
+  const sharedLatestAt = useSharedRoadmapLatestAt(activeSharedPlan?.sharedCode);
+  const sharedUpdateAvailable = sharedLatestAt > (activeSharedPlan?.sharedAt ?? 0);
+
+  const handleUpdateSharedRoadmap = async () => {
+    const plan = activeSharedPlan;
+    if (!plan?.sharedCode) return;
+    setUpdatingShared(true);
+    const result = await fetchSharedRoadmap(plan.sharedCode);
+    setUpdatingShared(false);
+    const decoded =
+      result.status === 'found'
+        ? decodeRoadmapSharePayload(result.payload, todayKey, plan.sharedCode)
+        : null;
+    if (!decoded || decoded.sourceId !== plan.sharedSourceId) {
       toast({
-        title: 'Mã lộ trình không hợp lệ. Vui lòng dán mã bắt đầu bằng NIHON-...',
+        title: result.status === 'missing' ? 'Không tìm thấy mã' : 'Không tải được mã, thử lại sau',
         tone: 'warning',
       });
       return;
     }
-    const bundledLessons = extractBundledStudioLessonsFromShareCode(importCodeInput);
-    if (bundledLessons.length > 0) {
-      const currentStudio = loadCustomStudioState(user?.id);
-      const existingIds = new Set(currentStudio.lessons.map((l) => l.id));
-      const newLessons = bundledLessons.filter((l) => !existingIds.has(l.id));
-      if (newLessons.length > 0) {
-        saveCustomStudioState(
-          {
-            ...currentStudio,
-            lessons: [...newLessons, ...currentStudio.lessons],
-          },
-          user?.id,
-        );
-      }
-    }
-    const nextList = [...roadmapState.customRoadmaps, parsed];
-    updateState({
-      ...roadmapState,
-      activeMode: 'custom',
-      customConfig: parsed,
-      customRoadmaps: nextList,
-      activeCustomRoadmapId: parsed.id,
-    });
-    setViewTab('custom');
-    setImportModalOpen(false);
-    setImportCodeInput('');
-    toast({
-      title:
-        bundledLessons.length > 0
-          ? `Đã nhập lộ trình "${parsed.name}" (${parsed.totalStages} màn + ${bundledLessons.length} bài tự tạo)!`
-          : `Đã nhập lộ trình "${parsed.name}" (${parsed.totalStages} màn)!`,
-      tone: 'success',
-    });
+    importSharedRoadmap(decoded);
   };
 
   const handleShiftScheduleOneDay = () => {
@@ -1180,13 +1293,15 @@ export const StageRoadmapPage: React.FC = () => {
                   ? [
                       {
                         id: 'share',
-                        label: proUnlocked ? 'Chia sẻ lộ trình' : 'Chia sẻ lộ trình (PRO)',
-                        icon: proUnlocked ? (
-                          <Share className="size-4" aria-hidden />
-                        ) : (
-                          <Lock className="size-4" aria-hidden />
-                        ),
+                        label: 'Chia sẻ lộ trình',
+                        icon: <Share className="size-4" aria-hidden />,
                         onSelect: handleClickShareRoadmap,
+                      },
+                      {
+                        id: 'members',
+                        label: 'Học viên',
+                        icon: <Users className="size-4" aria-hidden />,
+                        onSelect: () => setMembersPlan(roadmapState.customConfig),
                       },
                       {
                         id: 'export-json',
@@ -1247,6 +1362,23 @@ export const StageRoadmapPage: React.FC = () => {
                   {plan.name} ({plan.level})
                 </Chip>
               ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {sharedUpdateAvailable && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  disabled={updatingShared}
+                  leftIcon={<Download className="size-4" aria-hidden />}
+                  onClick={() => void handleUpdateSharedRoadmap()}
+                >
+                  Cập nhật lộ trình
+                </Button>
+              )}
+              {user && activeSharedPlan?.sharedCode && (
+                <LearnerShareControl key={activeSharedPlan.id} plan={activeSharedPlan} userId={user.id} />
+              )}
             </div>
           </div>
         )}
@@ -2707,7 +2839,7 @@ export const StageRoadmapPage: React.FC = () => {
                 setImportModalOpen(true);
               }}
             >
-              Nhập mã NIHON-... riêng
+              Nhập mã chia sẻ
             </Button>
             <Button type="button" variant="primary" onClick={() => setGalleryOpen(false)}>
               Đóng
@@ -2795,7 +2927,7 @@ export const StageRoadmapPage: React.FC = () => {
               leftIcon={<Download className="size-4" aria-hidden />}
               onClick={handleImportSharedRoadmap}
             >
-              Nhập
+              {importOutcome === 'updated' ? 'Cập nhật' : 'Nhập'}
             </Button>
           </>
         }
@@ -2806,115 +2938,57 @@ export const StageRoadmapPage: React.FC = () => {
               id="import-roadmap-code"
               value={importCodeInput}
               onChange={(e) => setImportCodeInput(e.target.value)}
-              placeholder="VD: NIHON-eyJ2IjoxLC..."
+              placeholder="VD: K7QM-3XPA hoặc NIHON-..."
             />
           </Field>
           {decodedImportPreview ? (
             <Notice tone="success">
               <div className="space-y-1 text-xs">
                 <p className="font-bold text-fg">
-                  ✓ Tìm thấy lộ trình: {decodedImportPreview.name}
+                  ✓ Tìm thấy lộ trình: {decodedImportPreview.config.name}
                 </p>
                 <p className="text-muted">
-                  Trình độ: <strong className="text-fg">JLPT {decodedImportPreview.level}</strong> ·{' '}
-                  Số màn: <strong className="text-fg">{decodedImportPreview.totalStages} màn</strong> ·{' '}
-                  Mục tiêu: <strong className="text-fg">{decodedImportPreview.dailyMinutesTarget} phút/ngày</strong>
-                  {decodedImportPreview.authorName
-                    ? ` · Tác giả: ${decodedImportPreview.authorName}`
+                  Trình độ: <strong className="text-fg">JLPT {decodedImportPreview.config.level}</strong> ·{' '}
+                  Số màn: <strong className="text-fg">{decodedImportPreview.config.totalStages} màn</strong> ·{' '}
+                  Mục tiêu: <strong className="text-fg">{decodedImportPreview.config.dailyMinutesTarget} phút/ngày</strong>
+                  {decodedImportPreview.config.authorName
+                    ? ` · Tác giả: ${decodedImportPreview.config.authorName}`
                     : ''}
                 </p>
+                {decodedImportPreview.skipped > 0 && (
+                  <p className="font-bold text-fg">
+                    Bỏ qua {decodedImportPreview.skipped} mục không hợp lệ
+                  </p>
+                )}
               </div>
             </Notice>
-          ) : importCodeInput.trim().length > 0 ? (
+          ) : importProblem ? (
             <Notice tone="warning">
-              <span className="text-xs">
-                Mã chưa đúng định dạng. Hãy kiểm tra lại mã bắt đầu bằng <code>NIHON-</code>.
-              </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs">{importProblem}</span>
+                {remoteImportResult?.status === 'error' && (
+                  <Button type="button" variant="secondary" size="sm" onClick={() => setRemoteImportRetry((n) => n + 1)}>
+                    Thử lại
+                  </Button>
+                )}
+              </div>
             </Notice>
+          ) : importShortCode ? (
+            <p className="text-xs text-muted">Đang tải...</p>
           ) : null}
         </div>
       </Modal>
 
-      {/* PRO Paywall Modal for Sharing Custom Roadmaps */}
-      <Modal
-        open={proPaywallOpen}
-        onClose={() => setProPaywallOpen(false)}
-        size="md"
-        title="Chia sẻ lộ trình (PRO)"
-        description="Tạo lộ trình miễn phí. Chia sẻ cho người khác cần gói PRO."
-        footer={
-          <>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setProPaywallOpen(false)}
-            >
-              Đóng
-            </Button>
-            {(import.meta.env.DEV || user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN') && (
-              <Button
-                type="button"
-                variant="soft"
-                onClick={() => {
-                  setProCreatorDemoUnlocked(user?.id, true);
-                  setSyncVersion((v) => v + 1);
-                  setProPaywallOpen(false);
-                  setShareModalOpen(true);
-                  toast({
-                    title: 'Đã bật chế độ Dùng thử PRO Creator (Admin/Dev)!',
-                    tone: 'success',
-                  });
-                }}
-              >
-                Bật thử PRO (Dev/Admin)
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="primary"
-              leftIcon={<Sparkles className="size-4" aria-hidden />}
-              onClick={() =>
-                toast({
-                  title: 'Cổng thanh toán PRO (VietQR / SePay) đang trong giai đoạn hoàn thiện — sẽ sớm mở chính thức!',
-                  tone: 'info',
-                })
-              }
-            >
-              Đăng ký PRO (Sắp ra mắt)
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-3 text-sm text-fg">
-          <div className="rounded-xl border border-sakura/40 bg-sakura-soft/50 p-3.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-fg">Quyền lợi gói Nihongo 問 PRO Creator</span>
-              <Badge tone="sakura">PRO</Badge>
-            </div>
-            <ul className="list-disc space-y-1 pl-4 text-xs text-muted">
-              <li>
-                <strong className="text-fg">Xuất mã &amp; Link chia sẻ lộ trình (NIHON-...):</strong>{' '}
-                Người nhận nhập mã học hoàn toàn miễn phí theo đúng Chặng, Màn, bài học và Mini-game bạn đã thiết kế.
-              </li>
-              <li>
-                <strong className="text-fg">Không giới hạn số lộ trình tự tạo:</strong>{' '}
-                Soạn riêng từng giáo trình cho từng nhóm học viên hoặc từng kỹ năng (Từ vựng, Kanji, Đọc-Nghe).
-              </li>
-              <li>
-                <strong className="text-fg">Gắn tên Tác giả / Giáo viên:</strong>{' '}
-                Hiển thị tên bạn trên lộ trình khi học viên nhập mã.
-              </li>
-            </ul>
-          </div>
-          <Notice tone="info">
-            <span className="text-xs text-muted">
-              Trong giai đoạn Beta, toàn bộ tính năng học N5, Mini-game và tạo lộ trình cá nhân đều <strong className="text-fg">miễn phí 100%</strong>. Gói PRO Creator cho tính năng chia sẻ lớp học sẽ sớm được mở cổng nâng cấp.
-            </span>
-          </Notice>
-        </div>
-      </Modal>
+      {membersPlan && user && (
+        <RoadmapMembersModal
+          planId={membersPlan.id}
+          planName={membersPlan.name}
+          userId={user.id}
+          onClose={() => setMembersPlan(null)}
+        />
+      )}
 
-      {/* Live Share Custom Roadmap Modal (Once PRO is Unlocked) */}
+      {/* Share Custom Roadmap Modal */}
       <Modal
         open={shareModalOpen}
         onClose={() => setShareModalOpen(false)}
@@ -2922,26 +2996,12 @@ export const StageRoadmapPage: React.FC = () => {
         title={`Chia sẻ lộ trình: ${roadmapState.customConfig?.name ?? ''}`}
         footer={
           <>
-            {user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN' && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setProCreatorDemoUnlocked(user?.id, false);
-                  setSyncVersion((v) => v + 1);
-                  setShareModalOpen(false);
-                  toast({ title: 'Đã tắt chế độ Demo PRO (khóa lại nút Chia sẻ)', tone: 'info' });
-                }}
-              >
-                Khóa lại Demo PRO
+            {shareState.status === 'short' && (
+              <Button type="button" variant="ghost" size="sm" onClick={() => void handleStopSharing()}>
+                {confirmStopShare ? 'Xác nhận ngừng' : 'Ngừng chia sẻ'}
               </Button>
             )}
-            <Button
-              type="button"
-              variant="primary"
-              onClick={() => setShareModalOpen(false)}
-            >
+            <Button type="button" variant="primary" onClick={() => setShareModalOpen(false)}>
               Xong
             </Button>
           </>
@@ -2949,55 +3009,69 @@ export const StageRoadmapPage: React.FC = () => {
       >
         <div className="space-y-3.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="sakura">PRO Creator ✓</Badge>
             <Badge tone="primary">
               JLPT {roadmapState.customConfig?.level} · {roadmapState.customConfig?.totalStages} màn
             </Badge>
           </div>
 
-          <Field label="Mã chia sẻ" htmlFor="share-code-box">
-            <div className="flex gap-2">
-              <Input
-                id="share-code-box"
-                readOnly
-                value={activeShareCode}
-                className="flex-1 font-mono text-xs"
-              />
-              <Button
-                type="button"
-                variant="primary"
-                size="sm"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(activeShareCode);
-                  toast({ title: 'Đã sao chép Mã lộ trình!', tone: 'success' });
-                }}
-              >
-                Sao chép mã
-              </Button>
-            </div>
-          </Field>
+          {shareState.status === 'loading' ? (
+            <p className="text-xs text-muted">Đang tạo mã...</p>
+          ) : shareState.status === 'stopped' ? (
+            <Notice tone="info">
+              <span className="text-xs">Đã ngừng chia sẻ</span>
+            </Notice>
+          ) : (
+            <>
+              {shareState.status === 'long' && (
+                <Notice tone="warning">
+                  <span className="text-xs">{shareState.reason}, đang dùng mã dài</span>
+                </Notice>
+              )}
+            <Field label="Mã chia sẻ" htmlFor="share-code-box">
+              <div className="flex gap-2">
+                <Input
+                  id="share-code-box"
+                  readOnly
+                  value={shareCodeText}
+                  className={cn('flex-1 font-mono', shareState.status === 'short' ? 'text-base tracking-widest' : 'text-xs')}
+                />
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(shareCodeText);
+                    toast({ title: 'Đã sao chép Mã lộ trình!', tone: 'success' });
+                  }}
+                >
+                  Sao chép mã
+                </Button>
+              </div>
+            </Field>
 
-          <Field label="Link chia sẻ" htmlFor="share-url-box">
-            <div className="flex gap-2">
-              <Input
-                id="share-url-box"
-                readOnly
-                value={activeShareUrl}
-                className="flex-1 font-mono text-xs"
-              />
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  void navigator.clipboard?.writeText(activeShareUrl);
-                  toast({ title: 'Đã sao chép Link chia sẻ!', tone: 'success' });
-                }}
-              >
-                Sao chép Link
-              </Button>
-            </div>
-          </Field>
+            <Field label="Link chia sẻ" htmlFor="share-url-box">
+              <div className="flex gap-2">
+                <Input
+                  id="share-url-box"
+                  readOnly
+                  value={shareUrl}
+                  className="flex-1 font-mono text-xs"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(shareUrl);
+                    toast({ title: 'Đã sao chép Link chia sẻ!', tone: 'success' });
+                  }}
+                >
+                  Sao chép Link
+                </Button>
+              </div>
+            </Field>
+            </>
+          )}
         </div>
       </Modal>
 
@@ -3036,7 +3110,7 @@ export const StageRoadmapPage: React.FC = () => {
         onClose={() => setDeleteConfirmRoadmap(null)}
         size="sm"
         title="Xóa lộ trình riêng này?"
-        description="Bài tự tạo của bạn vẫn được giữ lại."
+        description="Bài tự tạo của bạn vẫn được giữ lại. Mã chia sẻ của lộ trình sẽ ngừng hoạt động."
         footer={
           <>
             <Button

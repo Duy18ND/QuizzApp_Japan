@@ -795,6 +795,248 @@ $$;
 
 grant execute on function public.get_public_community_stats() to anon, authenticated;
 
+-- =============================================================================
+-- 12. SHORT ROADMAP SHARE CODES (`public.shared_roadmaps` + publish/get RPCs)
+--     Design: docs/design/ma-chia-se-ngan.md
+-- =============================================================================
 
+create table if not exists public.shared_roadmaps (
+  -- 8 ký tự, bỏ 0 O 1 I cho dễ đọc; 32^8 ≈ 1,1 nghìn tỉ mã nên không đoán mò được
+  code text primary key check (code ~ '^[2-9A-HJ-NP-Z]{8}$'),
+  owner_id uuid not null references auth.users (id) on delete cascade,
+  -- id lộ trình bên người chia sẻ (trường `i` trong payload)
+  source_id text not null check (source_id ~ '^[A-Za-z0-9_-]{1,64}$'),
+  -- nội dung mã chia sẻ v2 dạng JSON (cùng cấu trúc với mã NIHON-...)
+  payload jsonb not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint uq_shared_roadmaps_owner_source unique (owner_id, source_id)
+);
 
+alter table public.shared_roadmaps enable row level security;
 
+-- Không có policy insert/update cho người dùng: chỉ ghi qua publish_shared_roadmap (có kiểm tra).
+-- Người nhận đọc qua get_shared_roadmap theo đúng mã, không liệt kê được bảng.
+drop policy if exists "shared_roadmaps_owner_select" on public.shared_roadmaps;
+create policy "shared_roadmaps_owner_select"
+  on public.shared_roadmaps
+  for select
+  to authenticated
+  using (auth.uid() = owner_id or public.is_admin_or_super());
+
+drop policy if exists "shared_roadmaps_owner_delete" on public.shared_roadmaps;
+create policy "shared_roadmaps_owner_delete"
+  on public.shared_roadmaps
+  for delete
+  to authenticated
+  using (auth.uid() = owner_id or public.is_admin_or_super());
+
+-- Tạo mã mới, hoặc cập nhật nội dung nếu lộ trình này đã có mã (mã giữ nguyên).
+create or replace function public.publish_shared_roadmap(p_payload jsonb)
+returns text
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_source text := p_payload ->> 'i';
+  v_alphabet constant text := '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  v_code text;
+  v_bytes bytea;
+  v_pos integer;
+  v_attempt integer := 0;
+begin
+  if v_uid is null then
+    raise exception 'not authenticated' using errcode = '28000';
+  end if;
+  if p_payload is null
+     or jsonb_typeof(p_payload) <> 'object'
+     or (p_payload -> 'v') is distinct from '2'::jsonb
+     or v_source is null
+     or v_source !~ '^[A-Za-z0-9_-]{1,64}$'
+     or coalesce(jsonb_typeof(p_payload -> 'at'), '') <> 'number'
+     or coalesce(jsonb_typeof(p_payload -> 'n'), '') <> 'string' then
+    raise exception 'invalid payload' using errcode = '22023';
+  end if;
+  if octet_length(p_payload::text) > 1048576 then
+    raise exception 'payload too large' using errcode = '54000';
+  end if;
+
+  loop
+    v_attempt := v_attempt + 1;
+
+    -- chỉ ghi khi nội dung đổi: mở lại hộp chia sẻ mà không sửa gì thì học viên không bị báo bản mới
+    update public.shared_roadmaps
+       set payload = p_payload,
+           updated_at = now()
+     where owner_id = v_uid
+       and source_id = v_source
+       and (payload - 'at') is distinct from (p_payload - 'at');
+
+    select code into v_code
+      from public.shared_roadmaps
+     where owner_id = v_uid
+       and source_id = v_source;
+    if v_code is not null then
+      return v_code;
+    end if;
+
+    if (select count(*) from public.shared_roadmaps where owner_id = v_uid) >= 50 then
+      raise exception 'too many shared roadmaps' using errcode = '54000';
+    end if;
+
+    -- bỏ byte 6 và 8 của UUID v4 vì có bit cố định (version, variant)
+    v_bytes := uuid_send(gen_random_uuid());
+    v_code := '';
+    foreach v_pos in array array[0, 1, 2, 3, 4, 5, 10, 11] loop
+      v_code := v_code || substr(v_alphabet, (get_byte(v_bytes, v_pos) % 32) + 1, 1);
+    end loop;
+
+    begin
+      insert into public.shared_roadmaps (code, owner_id, source_id, payload)
+      values (v_code, v_uid, v_source, p_payload);
+      return v_code;
+    exception when unique_violation then
+      -- trùng mã, hoặc cùng lộ trình được chia sẻ đồng thời: thử lại (lần sau sẽ vào nhánh update)
+      if v_attempt >= 5 then
+        raise;
+      end if;
+    end;
+  end loop;
+end;
+$$;
+
+-- Đọc một mã. Nhận cả "abcd-efgh", "ABCD EFGH". Trả null nếu không có.
+create or replace function public.get_shared_roadmap(p_code text)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object('code', code, 'payload', payload, 'updatedAt', updated_at)
+  from public.shared_roadmaps
+  where code = upper(regexp_replace(coalesce(p_code, ''), '[^A-Za-z0-9]', '', 'g'));
+$$;
+
+revoke all on function public.publish_shared_roadmap(jsonb) from public, anon;
+grant execute on function public.publish_shared_roadmap(jsonb) to authenticated;
+
+revoke all on function public.get_shared_roadmap(text) from public, anon;
+grant execute on function public.get_shared_roadmap(text) to authenticated;
+
+-- =============================================================================
+-- 13. LEARNER PROGRESS SHARED WITH THE ROADMAP AUTHOR (`public.shared_roadmap_members`)
+--     Design: docs/design/theo-doi-hoc-vien.md
+-- =============================================================================
+
+create table if not exists public.shared_roadmap_members (
+  -- gia sư ngừng chia sẻ thì mã bị xóa, báo cáo của học viên bị xóa theo
+  code text not null references public.shared_roadmaps (code) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  -- lấy từ profiles trên server, học viên không tự đặt được qua RPC
+  display_name text not null,
+  -- tóm tắt tiến độ riêng của lộ trình này; dữ liệu do client gửi, đọc ra phải lọc lại
+  report jsonb not null default '{}'::jsonb,
+  joined_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (code, user_id)
+);
+
+create index if not exists idx_shared_roadmap_members_user on public.shared_roadmap_members (user_id);
+
+alter table public.shared_roadmap_members enable row level security;
+
+-- Chỉ chính học viên và chủ mã xem được. Admin không xem tiến độ của học viên.
+drop policy if exists "shared_roadmap_members_select" on public.shared_roadmap_members;
+create policy "shared_roadmap_members_select"
+  on public.shared_roadmap_members
+  for select
+  to authenticated
+  using (
+    auth.uid() = user_id
+    or exists (
+      select 1 from public.shared_roadmaps r
+      where r.code = shared_roadmap_members.code and r.owner_id = auth.uid()
+    )
+  );
+
+-- Học viên rời đi, hoặc chủ mã xóa học viên
+drop policy if exists "shared_roadmap_members_delete" on public.shared_roadmap_members;
+create policy "shared_roadmap_members_delete"
+  on public.shared_roadmap_members
+  for delete
+  to authenticated
+  using (
+    auth.uid() = user_id
+    or exists (
+      select 1 from public.shared_roadmaps r
+      where r.code = shared_roadmap_members.code and r.owner_id = auth.uid()
+    )
+  );
+
+-- Không có policy insert/update: chỉ ghi qua RPC dưới đây, mỗi người chỉ ghi dòng của mình.
+-- p_join = true: học viên đồng ý tham gia. p_join = false: chỉ cập nhật nếu đang tham gia
+-- (đã rời hoặc bị xóa thì không tự vào lại).
+create or replace function public.save_roadmap_report(p_code text, p_report jsonb, p_join boolean default false)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_owner uuid;
+  v_name text;
+begin
+  if v_uid is null then
+    raise exception 'not authenticated' using errcode = '28000';
+  end if;
+  if p_report is null or jsonb_typeof(p_report) <> 'object' then
+    raise exception 'invalid report' using errcode = '22023';
+  end if;
+  if octet_length(p_report::text) > 65536 then
+    raise exception 'report too large' using errcode = '54000';
+  end if;
+
+  update public.shared_roadmap_members
+     set report = p_report,
+         updated_at = now()
+   where code = p_code
+     and user_id = v_uid;
+  if found then
+    return true;
+  end if;
+  if not coalesce(p_join, false) then
+    return false;
+  end if;
+
+  -- khóa dòng mã để hai người tham gia cùng lúc không vượt giới hạn
+  select owner_id into v_owner from public.shared_roadmaps where code = p_code for update;
+  if v_owner is null then
+    raise exception 'unknown code' using errcode = 'P0002';
+  end if;
+  if v_owner = v_uid then
+    raise exception 'own roadmap' using errcode = '22023';
+  end if;
+  if (select count(*) from public.shared_roadmap_members where code = p_code) >= 200 then
+    raise exception 'too many members' using errcode = '54000';
+  end if;
+  if (select count(*) from public.shared_roadmap_members where user_id = v_uid) >= 50 then
+    raise exception 'too many memberships' using errcode = '54000';
+  end if;
+
+  select nullif(trim(display_name), '') into v_name from public.profiles where id = v_uid;
+
+  insert into public.shared_roadmap_members (code, user_id, display_name, report)
+  values (p_code, v_uid, left(coalesce(v_name, 'Học viên'), 80), p_report)
+  on conflict (code, user_id) do update
+    set report = excluded.report,
+        updated_at = now();
+  return true;
+end;
+$$;
+
+revoke all on function public.save_roadmap_report(text, jsonb, boolean) from public, anon;
+grant execute on function public.save_roadmap_report(text, jsonb, boolean) to authenticated;

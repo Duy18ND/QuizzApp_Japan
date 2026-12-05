@@ -71,7 +71,7 @@ Dựa trên kiểm tra trực tiếp mã nguồn `client/src` và gói dữ li�
 | **Tổng số chữ Hán (`kanjis`)** | **513 chữ** | N5: 112 · N4: 177 · N3: 177 · N2: 23 · N1: 24 |
 | **Tổng số mẫu ngữ pháp (`grammar_rules`)** | **185 mẫu** | N5: 90 · N4: 48 · N3: 47 |
 | **Tổng số câu hỏi JLPT (`jlpt_questions`)** | **470 câu** | N5: 161 · N4: 141 · N3: 168 (phủ 8 dạng bài + ghép thành Full Test) |
-| **Số bảng PostgreSQL (Supabase)** | **14 bảng** | 1 bảng hồ sơ, 5 bảng học liệu, 3 bảng tiến độ/kiểm toán, 2 bảng nhắc học/Push, 2 bảng đánh giá cộng đồng, 1 bảng thống kê lượt vào web |
+| **Số bảng PostgreSQL (Supabase)** | **16 bảng** | 1 bảng hồ sơ, 5 bảng học liệu, 3 bảng tiến độ/kiểm toán, 2 bảng nhắc học/Push, 2 bảng đánh giá cộng đồng, 1 bảng thống kê lượt vào web, 2 bảng chia sẻ lộ trình |
 | **Số Edge Function** | **1 hàm Deno** | `send-study-reminders` (hỗ trợ self-test delay & cron sweep Web Push) |
 
 ### 2.2 Bối cảnh hệ thống & Phụ thuộc ngoài
@@ -486,7 +486,7 @@ sequenceDiagram
 | **NFR-01** | Hiệu năng tải trang | Lazy-load toàn bộ 35 trang + code splitting cho 3 gói dữ liệu lớn (`data-vocab`, `data-grammar`, `data-jlpt`). | Thời gian hiển thị đầu (FCP) < 1.5s trên mạng 4G; không tải mã Admin CMS khi là học viên thường. |
 | **NFR-02** | Phản hồi thao tác | Tra từ, lật Flashcard, chuyển câu Quiz hoạt động tức thì nhờ dữ liệu nội bộ (`curriculumStore`). | Độ trễ phản hồi cục bộ < 50ms; hoạt ảnh giao diện ≤ 200ms (60fps). |
 | **NFR-03** | Bảo mật xác thực | Băm mật khẩu phía client bằng PBKDF2-SHA256 (10.000 vòng) để không truyền mật khẩu thô; khóa 30s sau 5 lần sai. | Xác minh `password_hash_scheme = pbkdf2-sha256-v1` và cơ chế lockout trong `AuthContext.tsx`. |
-| **NFR-04** | Bảo mật dữ liệu (RLS) | 100% 14 bảng PostgreSQL bật RLS; khóa đặc quyền bằng trigger `protect_profiles_rbac`; RPC công khai không lộ PII. | User thường không đọc/sửa được bản ghi user khác; không thể tự nâng `role = 'ADMIN'`; Guest bị chặn toàn bộ tuyến học/làm bài qua `ProtectedRoute`. |
+| **NFR-04** | Bảo mật dữ liệu (RLS) | 100% 16 bảng PostgreSQL bật RLS; khóa đặc quyền bằng trigger `protect_profiles_rbac`; RPC công khai không lộ PII. | User thường không đọc/sửa được bản ghi user khác; không thể tự nâng `role = 'ADMIN'`; Guest bị chặn toàn bộ tuyến học/làm bài qua `ProtectedRoute`. |
 | **NFR-05** | Bảo mật khóa bí mật | Client bundle tuyệt đối không chứa `SUPABASE_SERVICE_ROLE_KEY`, `VAPID_PRIVATE_KEY` hay `CRON_SECRET`. | Kiểm tra tĩnh trong `client/.env.example` và `deploy.yml`. |
 | **NFR-06** | Khả năng chạy Offline & PWA | Cài đặt được thành ứng dụng độc lập (`display: standalone`), hoạt động đầy đủ chế độ Guest khi mất mạng hoặc chưa cấu hình Supabase. | Đạt tiêu chuẩn Web App Manifest + Service Worker đăng ký thành công. |
 | **NFR-07** | Độ tin cậy đồng bộ | Thuật toán gộp xung đột xác định (`mergeUserProgressRecords`, `deviceSyncMerge`): lấy `max(wrong_count)`, hợp tập `starredWords`, giữ timestamp mới nhất, tách riêng cài đặt TTS voice theo từng thiết bị. | Không mất tiến độ khi học luân phiên trên Điện thoại và Máy tính. |

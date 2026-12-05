@@ -62,13 +62,15 @@ export const LegalPage: React.FC<LegalPageProps> = ({ doc }) => {
               <li>Thông tin tài khoản cơ bản: địa chỉ email, tên hiển thị và mã định danh tài khoản.</li>
               <li>Tiến độ học tập: từ vựng đánh dấu sao, câu làm sai, tiến độ Kanji/Ngữ pháp, lịch sử làm bài Quiz/JLPT, chuỗi ngày học và thời gian học hằng ngày.</li>
               <li>Tùy chọn cá nhân: trình độ JLPT mục tiêu, giáo trình đang học, giao diện Sáng/Tối và lịch nhắc học.</li>
+              <li>Lộ trình bạn chia sẻ bằng mã ngắn (kèm bài tự soạn và tên hiển thị): lưu trên máy chủ để người có mã tải về, và bị xóa khi bạn ngừng chia sẻ.</li>
+              <li>Nếu bạn bấm đồng ý gửi tiến độ cho gia sư: người chia sẻ lộ trình đó xem được tên hiển thị, màn đã học (sao, số phút, ngày, điểm kiểm tra), điểm và câu sai của bài tự soạn trong lộ trình. Dữ liệu này bị xóa khi bạn ngừng gửi, đặt lại tiến độ, hoặc gia sư ngừng chia sẻ.</li>
             </ul>
           </section>
 
           <section className="space-y-1.5">
             <h2 className="text-base font-semibold text-fg">2. Mục đích sử dụng &amp; Bảo vệ dữ liệu</h2>
             <p className="text-muted">
-              Dữ liệu học tập được đồng bộ bảo mật qua hạ tầng Supabase với phân quyền theo từng tài khoản (Row Level Security — chỉ tài khoản của bạn mới có quyền đọc/ghi tiến độ của chính mình). Chúng tôi <strong className="text-fg">không bán, không cho thuê và không chia sẻ dữ liệu cá nhân</strong> của bạn cho bên thứ ba vì mục đích quảng cáo.
+              Dữ liệu học tập được đồng bộ bảo mật qua hạ tầng Supabase với phân quyền theo từng tài khoản (Row Level Security — chỉ tài khoản của bạn mới có quyền đọc/ghi tiến độ của chính mình; gia sư chỉ xem được bản tóm tắt bạn đồng ý gửi). Chúng tôi <strong className="text-fg">không bán, không cho thuê và không chia sẻ dữ liệu cá nhân</strong> của bạn cho bên thứ ba vì mục đích quảng cáo.
             </p>
           </section>
 
@@ -109,9 +111,9 @@ export const LegalPage: React.FC<LegalPageProps> = ({ doc }) => {
           </section>
 
           <section className="space-y-1.5">
-            <h2 className="text-base font-semibold text-fg">3. Gói Miễn phí &amp; Gói PRO (Sắp ra mắt)</h2>
+            <h2 className="text-base font-semibold text-fg">3. Chi phí</h2>
             <p className="text-muted">
-              Trong giai đoạn Beta hiện tại, người dùng được trải nghiệm miễn phí trọn bộ giáo trình JLPT N5 (Minna no Nihongo I), 6 Mini-game và tạo lộ trình cá nhân. Khi chính thức ra mắt gói PRO Creator có thu phí, biểu phí, quyền lợi và chính sách hoàn tiền minh bạch sẽ được thông báo rõ trước khi người dùng xác nhận thanh toán.
+              Nihongo 問 được cung cấp miễn phí, bao gồm tạo, chia sẻ và nhập lộ trình học.
             </p>
           </section>
 
