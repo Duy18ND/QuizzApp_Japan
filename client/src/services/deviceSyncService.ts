@@ -3,11 +3,16 @@
  * saved Kanji, textbook choice, mini-game high scores) and the app settings the same on
  * every device of an account. Stored as one reserved `user_progress` row; guests are never uploaded.
  */
-import { VOCAB_TEXTBOOK_PREFERENCES_KEY, VOCAB_TEXTBOOK_SYNC_EVENT } from '../data/vocabTextbooks';
+import { VOCAB_TEXTBOOK_PREFERENCES_KEY, VOCAB_TEXTBOOK_SYNC_EVENT } from '../data/vocabTextbookMeta';
 import { loadAppSettings, saveAppSettings, SETTINGS_STORAGE_KEY } from '../hooks/useAppSettings';
 import { applyStoredTheme, THEME_STORAGE_KEY } from '../hooks/useTheme';
 import { VOICE_PREFS_STORAGE_KEY } from '../utils/dialogueAudioEngine';
-import { HIGH_SCORE_KEY, HIGH_SCORE_SYNC_EVENT, UI_MARKS_KEY } from './deviceSyncEvents';
+import {
+  DAILY_STAGE_ACTIVITY_SYNC_EVENT,
+  HIGH_SCORE_KEY,
+  HIGH_SCORE_SYNC_EVENT,
+  UI_MARKS_KEY,
+} from './deviceSyncEvents';
 import {
   mergeDeviceData,
   sanitizeDeviceData,
@@ -16,7 +21,6 @@ import {
 } from './deviceSyncMerge';
 import { SAVED_KANJI_SYNC_EVENT } from './kanjiBookmarkService';
 import { isSupabaseAccountUuid } from './sessionScope';
-import { DAILY_STAGE_ACTIVITY_SYNC_EVENT } from './stageRoadmapService';
 import { supabase } from './supabaseClient';
 
 const DEVICE_SYNC_ITEM_ID = '__device_sync__';

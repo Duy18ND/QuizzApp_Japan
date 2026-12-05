@@ -5,7 +5,7 @@ import {
   resolveActiveVocabTextbook,
   savePreferredVocabLevel,
   savePreferredVocabTextbookId,
-} from '../data/vocabTextbooks';
+} from '../data/vocabTextbookMeta';
 
 export type StudyLevel = 'N5' | 'N4' | 'N3' | 'N2' | 'N1';
 

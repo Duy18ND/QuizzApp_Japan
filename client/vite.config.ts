@@ -52,6 +52,17 @@ export default defineConfig({
             if (normalized.includes('/lucide-react/')) return 'vendor-icons';
             if (normalized.includes('/hanzi-writer/')) return 'vendor-hanzi';
           }
+          if (
+            normalized.includes('/src/services/supabaseClient') ||
+            normalized.includes('/src/services/sessionScope') ||
+            normalized.includes('/src/services/deviceSyncEvents') ||
+            normalized.includes('/src/services/cloudProgressWriter') ||
+            normalized.includes('/src/services/notificationService') ||
+            normalized.includes('/src/services/userLevelService') ||
+            normalized.includes('/src/data/vocabTextbookMeta')
+          ) {
+            return 'vendor-supabase';
+          }
           if (normalized.includes('/src/data/jlpt/')) return 'data-jlpt';
           if (normalized.includes('/src/data/grammar/')) return 'data-grammar';
           if (
@@ -59,7 +70,6 @@ export default defineConfig({
             normalized.includes('/src/data/n4/') ||
             normalized.includes('/src/data/n5/') ||
             normalized.includes('/src/data/unitData') ||
-            normalized.includes('/src/data/vocabTextbooks') ||
             normalized.includes('/src/data/index')
           ) {
             return 'data-vocab';

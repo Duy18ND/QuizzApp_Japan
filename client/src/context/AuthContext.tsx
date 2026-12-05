@@ -28,9 +28,6 @@ import {
   supabasePublicUrl,
 } from '../services/supabaseClient';
 import {
-  hydrateStageRoadmapFromMetadata,
-} from '../services/stageRoadmapService';
-import {
   cacheRoadmapCompletedSteps,
   cacheStudyLevel,
   loadCachedStudyLevel,
@@ -45,7 +42,7 @@ import {
   resolveActiveVocabTextbook,
   savePreferredVocabLevel,
   savePreferredVocabTextbookId,
-} from '../data/vocabTextbooks';
+} from '../data/vocabTextbookMeta';
 import {
   setAuthError,
   setAuthLoading,
@@ -348,6 +345,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (meta && Array.isArray(meta.roadmap_completed_steps)) {
           cacheRoadmapCompletedSteps(sanitizeCompletedRoadmapSteps(meta.roadmap_completed_steps), sessionUser.id);
         }
+        const { hydrateStageRoadmapFromMetadata } = await import('../services/stageRoadmapService');
+        if (cancelled) return;
         hydrateStageRoadmapFromMetadata(meta, sessionUser.id);
         const profile = await fetchProfileForUser(
           sessionUser.id,
@@ -425,6 +424,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           signedInUserId,
         );
       }
+      const { hydrateStageRoadmapFromMetadata } = await import('../services/stageRoadmapService');
+      if (cancelled) return;
       hydrateStageRoadmapFromMetadata(meta, signedInUserId);
       const profile = await fetchProfileForUser(
         signedInUserId,
