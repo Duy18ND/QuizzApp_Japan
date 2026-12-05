@@ -109,9 +109,9 @@ export const LegalPage: React.FC<LegalPageProps> = ({ doc }) => {
           </section>
 
           <section className="space-y-1.5">
-            <h2 className="text-base font-semibold text-fg">3. Gói Miễn phí &amp; Gói PRO (Sắp ra mắt)</h2>
+            <h2 className="text-base font-semibold text-fg">3. Chi phí</h2>
             <p className="text-muted">
-              Trong giai đoạn Beta hiện tại, người dùng được trải nghiệm miễn phí trọn bộ giáo trình JLPT N5 (Minna no Nihongo I), 6 Mini-game và tạo lộ trình cá nhân. Khi chính thức ra mắt gói PRO Creator có thu phí, biểu phí, quyền lợi và chính sách hoàn tiền minh bạch sẽ được thông báo rõ trước khi người dùng xác nhận thanh toán.
+              Nihongo 問 được cung cấp miễn phí, bao gồm tạo, chia sẻ và nhập lộ trình học.
             </p>
           </section>
 

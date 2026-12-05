@@ -106,6 +106,7 @@ import {
   type BrowserNotificationState,
 } from '../services/pwaReminderService';
 import {
+  applySharedRoadmapImport,
   buildCurriculumTaskCatalog,
   calculateRoadmapForecast,
   cloneFixedRoadmapToCustom,
@@ -117,7 +118,6 @@ import {
   decodeRoadmapShareCode,
   deriveAutoCompletedSkillsToday,
   encodeRoadmapShareCode,
-  extractBundledStudioLessonsFromShareCode,
   formatMmSs,
   formatShortDayMonth,
   generateStageMap,
@@ -127,12 +127,11 @@ import {
   getRecommendedFixedStageCount,
   getStageCountForDailyMinutes,
   isDailyEnforcementPending,
-  isProCreatorUnlocked,
   isStageUnlocked,
   loadDailyStageMetrics,
   loadStageRoadmapState,
+  previewSharedRoadmapImport,
   saveStageRoadmapState,
-  setProCreatorDemoUnlocked,
   STAGE_ROADMAP_SYNC_EVENT,
   STAGE_SKILL_META,
   type CustomRoadmapConfig,
@@ -214,7 +213,7 @@ export const StageRoadmapPage: React.FC = () => {
     () => searchParams.get('import') ?? '',
   );
   const [shareModalOpen, setShareModalOpen] = useState(false);
-  const [proPaywallOpen, setProPaywallOpen] = useState(false);
+  const [shareStampedAt, setShareStampedAt] = useState(0);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [galleryLevelFilter, setGalleryLevelFilter] = useState<'ALL' | 'N5' | 'N4' | 'N3'>('ALL');
   // `?new=wizard` / `?new=quiz` (links from the Studio page) open the creators directly
@@ -733,22 +732,15 @@ export const StageRoadmapPage: React.FC = () => {
     [activeBook.id, activeLevel, cmsSnapshot, user?.id],
   );
 
-  const proUnlocked = useMemo(
-    () =>
-      syncVersion >= 0
-        ? isProCreatorUnlocked(user?.id, user?.role)
-        : isProCreatorUnlocked(user?.id, user?.role),
-    [syncVersion, user?.id, user?.role],
-  );
-
   const activeShareCode = useMemo(() => {
-    if (!roadmapState.customConfig) return '';
+    if (!roadmapState.customConfig || !shareStampedAt) return '';
     return encodeRoadmapShareCode(
       roadmapState.customConfig,
+      shareStampedAt,
       user?.displayName,
       studioState.lessons,
     );
-  }, [roadmapState.customConfig, studioState.lessons, user?.displayName]);
+  }, [roadmapState.customConfig, shareStampedAt, studioState.lessons, user?.displayName]);
 
   const activeShareUrl = useMemo(() => {
     if (!activeShareCode || typeof window === 'undefined') return '';
@@ -760,55 +752,55 @@ export const StageRoadmapPage: React.FC = () => {
     [importCodeInput],
   );
 
+  const importOutcome = decodedImportPreview
+    ? previewSharedRoadmapImport(roadmapState, decodedImportPreview)
+    : null;
+
   const handleClickShareRoadmap = () => {
     if (!roadmapState.customConfig) return;
-    if (!proUnlocked) {
-      setProPaywallOpen(true);
-      return;
-    }
+    setShareStampedAt(Date.now());
     setShareModalOpen(true);
   };
 
   const handleImportSharedRoadmap = () => {
-    const parsed = decodeRoadmapShareCode(importCodeInput);
-    if (!parsed) {
+    const decoded = decodeRoadmapShareCode(importCodeInput);
+    if (!decoded) {
       toast({
         title: 'Mã lộ trình không hợp lệ. Vui lòng dán mã bắt đầu bằng NIHON-...',
         tone: 'warning',
       });
       return;
     }
-    const bundledLessons = extractBundledStudioLessonsFromShareCode(importCodeInput);
-    if (bundledLessons.length > 0) {
-      const currentStudio = loadCustomStudioState(user?.id);
-      const existingIds = new Set(currentStudio.lessons.map((l) => l.id));
-      const newLessons = bundledLessons.filter((l) => !existingIds.has(l.id));
-      if (newLessons.length > 0) {
-        saveCustomStudioState(
-          {
-            ...currentStudio,
-            lessons: [...newLessons, ...currentStudio.lessons],
-          },
-          user?.id,
-        );
-      }
-    }
-    const nextList = [...roadmapState.customRoadmaps, parsed];
-    updateState({
-      ...roadmapState,
-      activeMode: 'custom',
-      customConfig: parsed,
-      customRoadmaps: nextList,
-      activeCustomRoadmapId: parsed.id,
+    const result = applySharedRoadmapImport({
+      state: roadmapState,
+      studio: loadCustomStudioState(user?.id),
+      decoded,
+      now: Date.now(),
     });
-    setViewTab('custom');
     setImportModalOpen(false);
     setImportCodeInput('');
+    if (result.outcome === 'older') {
+      toast({ title: 'Mã này cũ hơn bản bạn đang có', tone: 'warning' });
+      return;
+    }
+    if (result.lessonsAdded + result.lessonsUpdated > 0) {
+      saveCustomStudioState(result.studio, user?.id);
+    }
+    updateState(result.state);
+    setViewTab('custom');
+    if (result.outcome === 'same') {
+      toast({ title: 'Lộ trình đã là bản mới nhất', tone: 'info' });
+      return;
+    }
+    const lessonChanges = [
+      result.lessonsAdded > 0 ? `${result.lessonsAdded} bài mới` : '',
+      result.lessonsUpdated > 0 ? `${result.lessonsUpdated} bài sửa` : '',
+    ]
+      .filter(Boolean)
+      .join(', ');
+    const verb = result.outcome === 'updated' ? 'Đã cập nhật' : 'Đã nhập';
     toast({
-      title:
-        bundledLessons.length > 0
-          ? `Đã nhập lộ trình "${parsed.name}" (${parsed.totalStages} màn + ${bundledLessons.length} bài tự tạo)!`
-          : `Đã nhập lộ trình "${parsed.name}" (${parsed.totalStages} màn)!`,
+      title: `${verb} lộ trình "${result.plan.name}"${lessonChanges ? ` (${lessonChanges})` : ''}`,
       tone: 'success',
     });
   };
@@ -1180,12 +1172,8 @@ export const StageRoadmapPage: React.FC = () => {
                   ? [
                       {
                         id: 'share',
-                        label: proUnlocked ? 'Chia sẻ lộ trình' : 'Chia sẻ lộ trình (PRO)',
-                        icon: proUnlocked ? (
-                          <Share className="size-4" aria-hidden />
-                        ) : (
-                          <Lock className="size-4" aria-hidden />
-                        ),
+                        label: 'Chia sẻ lộ trình',
+                        icon: <Share className="size-4" aria-hidden />,
                         onSelect: handleClickShareRoadmap,
                       },
                       {
@@ -2795,7 +2783,7 @@ export const StageRoadmapPage: React.FC = () => {
               leftIcon={<Download className="size-4" aria-hidden />}
               onClick={handleImportSharedRoadmap}
             >
-              Nhập
+              {importOutcome === 'updated' ? 'Cập nhật' : 'Nhập'}
             </Button>
           </>
         }
@@ -2813,16 +2801,21 @@ export const StageRoadmapPage: React.FC = () => {
             <Notice tone="success">
               <div className="space-y-1 text-xs">
                 <p className="font-bold text-fg">
-                  ✓ Tìm thấy lộ trình: {decodedImportPreview.name}
+                  ✓ Tìm thấy lộ trình: {decodedImportPreview.config.name}
                 </p>
                 <p className="text-muted">
-                  Trình độ: <strong className="text-fg">JLPT {decodedImportPreview.level}</strong> ·{' '}
-                  Số màn: <strong className="text-fg">{decodedImportPreview.totalStages} màn</strong> ·{' '}
-                  Mục tiêu: <strong className="text-fg">{decodedImportPreview.dailyMinutesTarget} phút/ngày</strong>
-                  {decodedImportPreview.authorName
-                    ? ` · Tác giả: ${decodedImportPreview.authorName}`
+                  Trình độ: <strong className="text-fg">JLPT {decodedImportPreview.config.level}</strong> ·{' '}
+                  Số màn: <strong className="text-fg">{decodedImportPreview.config.totalStages} màn</strong> ·{' '}
+                  Mục tiêu: <strong className="text-fg">{decodedImportPreview.config.dailyMinutesTarget} phút/ngày</strong>
+                  {decodedImportPreview.config.authorName
+                    ? ` · Tác giả: ${decodedImportPreview.config.authorName}`
                     : ''}
                 </p>
+                {decodedImportPreview.skipped > 0 && (
+                  <p className="font-bold text-fg">
+                    Bỏ qua {decodedImportPreview.skipped} mục không hợp lệ
+                  </p>
+                )}
               </div>
             </Notice>
           ) : importCodeInput.trim().length > 0 ? (
@@ -2835,121 +2828,20 @@ export const StageRoadmapPage: React.FC = () => {
         </div>
       </Modal>
 
-      {/* PRO Paywall Modal for Sharing Custom Roadmaps */}
-      <Modal
-        open={proPaywallOpen}
-        onClose={() => setProPaywallOpen(false)}
-        size="md"
-        title="Chia sẻ lộ trình (PRO)"
-        description="Tạo lộ trình miễn phí. Chia sẻ cho người khác cần gói PRO."
-        footer={
-          <>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setProPaywallOpen(false)}
-            >
-              Đóng
-            </Button>
-            {(import.meta.env.DEV || user?.role === 'ADMIN' || user?.role === 'SUPER_ADMIN') && (
-              <Button
-                type="button"
-                variant="soft"
-                onClick={() => {
-                  setProCreatorDemoUnlocked(user?.id, true);
-                  setSyncVersion((v) => v + 1);
-                  setProPaywallOpen(false);
-                  setShareModalOpen(true);
-                  toast({
-                    title: 'Đã bật chế độ Dùng thử PRO Creator (Admin/Dev)!',
-                    tone: 'success',
-                  });
-                }}
-              >
-                Bật thử PRO (Dev/Admin)
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="primary"
-              leftIcon={<Sparkles className="size-4" aria-hidden />}
-              onClick={() =>
-                toast({
-                  title: 'Cổng thanh toán PRO (VietQR / SePay) đang trong giai đoạn hoàn thiện — sẽ sớm mở chính thức!',
-                  tone: 'info',
-                })
-              }
-            >
-              Đăng ký PRO (Sắp ra mắt)
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-3 text-sm text-fg">
-          <div className="rounded-xl border border-sakura/40 bg-sakura-soft/50 p-3.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="font-bold text-fg">Quyền lợi gói Nihongo 問 PRO Creator</span>
-              <Badge tone="sakura">PRO</Badge>
-            </div>
-            <ul className="list-disc space-y-1 pl-4 text-xs text-muted">
-              <li>
-                <strong className="text-fg">Xuất mã &amp; Link chia sẻ lộ trình (NIHON-...):</strong>{' '}
-                Người nhận nhập mã học hoàn toàn miễn phí theo đúng Chặng, Màn, bài học và Mini-game bạn đã thiết kế.
-              </li>
-              <li>
-                <strong className="text-fg">Không giới hạn số lộ trình tự tạo:</strong>{' '}
-                Soạn riêng từng giáo trình cho từng nhóm học viên hoặc từng kỹ năng (Từ vựng, Kanji, Đọc-Nghe).
-              </li>
-              <li>
-                <strong className="text-fg">Gắn tên Tác giả / Giáo viên:</strong>{' '}
-                Hiển thị tên bạn trên lộ trình khi học viên nhập mã.
-              </li>
-            </ul>
-          </div>
-          <Notice tone="info">
-            <span className="text-xs text-muted">
-              Trong giai đoạn Beta, toàn bộ tính năng học N5, Mini-game và tạo lộ trình cá nhân đều <strong className="text-fg">miễn phí 100%</strong>. Gói PRO Creator cho tính năng chia sẻ lớp học sẽ sớm được mở cổng nâng cấp.
-            </span>
-          </Notice>
-        </div>
-      </Modal>
-
-      {/* Live Share Custom Roadmap Modal (Once PRO is Unlocked) */}
+      {/* Share Custom Roadmap Modal */}
       <Modal
         open={shareModalOpen}
         onClose={() => setShareModalOpen(false)}
         size="md"
         title={`Chia sẻ lộ trình: ${roadmapState.customConfig?.name ?? ''}`}
         footer={
-          <>
-            {user?.role !== 'ADMIN' && user?.role !== 'SUPER_ADMIN' && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setProCreatorDemoUnlocked(user?.id, false);
-                  setSyncVersion((v) => v + 1);
-                  setShareModalOpen(false);
-                  toast({ title: 'Đã tắt chế độ Demo PRO (khóa lại nút Chia sẻ)', tone: 'info' });
-                }}
-              >
-                Khóa lại Demo PRO
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="primary"
-              onClick={() => setShareModalOpen(false)}
-            >
-              Xong
-            </Button>
-          </>
+          <Button type="button" variant="primary" onClick={() => setShareModalOpen(false)}>
+            Xong
+          </Button>
         }
       >
         <div className="space-y-3.5">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="sakura">PRO Creator ✓</Badge>
             <Badge tone="primary">
               JLPT {roadmapState.customConfig?.level} · {roadmapState.customConfig?.totalStages} màn
             </Badge>

@@ -23,7 +23,12 @@ import { stableJson } from './deviceSyncMerge';
 import { supabase } from './supabaseClient';
 import { syncWebPushScheduleToCloud } from './pwaReminderService';
 import type { KanjiProgressEntry, QuizHistoryAttemptEntry } from './cloudProgressWriter';
-import type { CustomLesson } from './customStudioService';
+import {
+  countLessonEntries,
+  sanitizeSharedLesson,
+  type CustomLesson,
+  type CustomStudioState,
+} from './customStudioService';
 import type { StudyLevel } from './userLevelService';
 import {
   buildVocabToolQuery,
@@ -260,6 +265,10 @@ export interface CustomRoadmapConfig {
   chunkTitles?: Record<number, string>;
   authorName?: string;
   includeKanaStarter?: boolean;
+  /** Author's roadmap id; only on roadmaps imported from a v2 share code. */
+  sharedSourceId?: string;
+  /** Share time of the last imported code; a later one carries newer content. */
+  sharedAt?: number;
 }
 
 export interface StageCompletionRecord {
@@ -491,6 +500,74 @@ export function cloneFixedRoadmapToCustom(options: {
   return { config, nextCompletedStages, preservedCount };
 }
 
+/** An in-app route such as "/jlpt/star?level=N3"; never another site or a script URL. */
+function isInternalPath(raw: unknown): raw is string {
+  // browsers read "\\" as "/" and drop tabs/newlines, either of which can form "//host"
+  return typeof raw === 'string' && raw.length <= 2000 && /^\/(?!\/)[^\\\p{Cc}]*$/u.test(raw);
+}
+
+function asPlainObject(raw: unknown): Record<string, unknown> | null {
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+}
+
+function sanitizeStageTask(raw: unknown): StageTask | null {
+  const t = asPlainObject(raw);
+  if (!t || typeof t.id !== 'string' || !t.id || typeof t.title !== 'string') return null;
+  if (!isInternalPath(t.to)) return null;
+  const minutes = Number(t.minutes);
+  return {
+    id: t.id,
+    title: t.title,
+    subtitle: typeof t.subtitle === 'string' ? t.subtitle : '',
+    skill:
+      typeof t.skill === 'string' && Object.hasOwn(STAGE_SKILL_META, t.skill)
+        ? (t.skill as StageSkill)
+        : 'vocab',
+    minutes: Number.isFinite(minutes) ? Math.min(600, Math.max(0, minutes)) : 5,
+    to: t.to,
+    ...(typeof t.isCustomAdded === 'boolean' ? { isCustomAdded: t.isCustomAdded } : {}),
+  };
+}
+
+function numberedEntries(raw: unknown): Array<[number, unknown]> {
+  return Object.entries(asPlainObject(raw) ?? {})
+    .filter(([key]) => /^\d{1,3}$/.test(key))
+    .map(([key, value]) => [Number(key), value]);
+}
+
+function sanitizeStageOverrides(raw: unknown): Record<number, CustomStageOverride> {
+  const result: Record<number, CustomStageOverride> = {};
+  for (const [stage, value] of numberedEntries(raw)) {
+    const o = asPlainObject(value);
+    if (!o) continue;
+    const clean: CustomStageOverride = {};
+    if (typeof o.title === 'string') clean.title = o.title;
+    if (typeof o.theme === 'string') clean.theme = o.theme;
+    if (Array.isArray(o.extraTasks)) {
+      clean.extraTasks = o.extraTasks.flatMap((task) => sanitizeStageTask(task) ?? []);
+    }
+    if (Array.isArray(o.removedTaskIds)) {
+      clean.removedTaskIds = o.removedTaskIds.filter((id): id is string => typeof id === 'string');
+    }
+    if (typeof o.replaceBaseTasks === 'boolean') clean.replaceBaseTasks = o.replaceBaseTasks;
+    result[stage] = clean;
+  }
+  return result;
+}
+
+function sanitizeChunkTitles(raw: unknown): Record<number, string> {
+  return Object.fromEntries(
+    numberedEntries(raw).filter((e): e is [number, string] => typeof e[1] === 'string'),
+  );
+}
+
+function countOverrideTasks(raw: unknown): number {
+  return numberedEntries(raw).reduce((total, [, value]) => {
+    const tasks = asPlainObject(value)?.extraTasks;
+    return total + (Array.isArray(tasks) ? tasks.length : 0);
+  }, 0);
+}
+
 function sanitizeSingleCustomConfig(
   raw: unknown,
   todayKey: string,
@@ -515,14 +592,6 @@ function sanitizeSingleCustomConfig(
   const totalRaw = Math.round(Number(c.totalStages));
   const totalStages: number =
     Number.isFinite(totalRaw) && totalRaw >= 1 && totalRaw <= 60 ? totalRaw : 30;
-  const rawOverrides =
-    c.stageOverrides && typeof c.stageOverrides === 'object' && !Array.isArray(c.stageOverrides)
-      ? (c.stageOverrides as Record<number, CustomStageOverride>)
-      : {};
-  const rawChunkTitles =
-    c.chunkTitles && typeof c.chunkTitles === 'object' && !Array.isArray(c.chunkTitles)
-      ? (c.chunkTitles as Record<number, string>)
-      : {};
   const id =
     typeof c.id === 'string' && c.id.trim() ? c.id.trim().slice(0, 64) : fallbackId;
   return {
@@ -541,13 +610,21 @@ function sanitizeSingleCustomConfig(
     reminderTime: sanitizeTimeStr(c.reminderTime, '20:00'),
     repeatIntervalMinutes: sanitizeRepeatInterval(c.repeatIntervalMinutes),
     notificationsEnabled: c.notificationsEnabled !== false,
-    stageOverrides: rawOverrides,
-    chunkTitles: rawChunkTitles,
+    stageOverrides: sanitizeStageOverrides(c.stageOverrides),
+    chunkTitles: sanitizeChunkTitles(c.chunkTitles),
     authorName:
       typeof c.authorName === 'string' && c.authorName.trim()
         ? c.authorName.trim().slice(0, 48)
         : undefined,
     includeKanaStarter: Boolean(c.includeKanaStarter),
+    sharedSourceId:
+      typeof c.sharedSourceId === 'string' && c.sharedSourceId.trim()
+        ? c.sharedSourceId.trim().slice(0, 64)
+        : undefined,
+    sharedAt:
+      typeof c.sharedAt === 'number' && Number.isFinite(c.sharedAt) && c.sharedAt > 0
+        ? c.sharedAt
+        : undefined,
   };
 }
 
@@ -652,6 +729,23 @@ function hasStoredStageRoadmap(userId: string): boolean {
   }
 }
 
+/** Shared content from `content`; the learner's own id and schedule from `personal`. */
+function withSharedContent(
+  personal: CustomRoadmapConfig,
+  content: CustomRoadmapConfig,
+): CustomRoadmapConfig {
+  return {
+    ...content,
+    id: personal.id,
+    sharedSourceId: personal.sharedSourceId,
+    startDate: personal.startDate,
+    studyWeekdays: personal.studyWeekdays,
+    reminderTime: personal.reminderTime,
+    repeatIntervalMinutes: personal.repeatIntervalMinutes,
+    notificationsEnabled: personal.notificationsEnabled,
+  };
+}
+
 /**
  * Combines two copies of a roadmap. Settings come from `newer`; finished stages, ticked
  * tasks and custom roadmaps from both are kept unless they were explicitly removed.
@@ -683,7 +777,12 @@ export function mergeStageRoadmapStates(
     new Set([...(older.deletedPlanIds ?? []), ...(newer.deletedPlanIds ?? [])]),
   );
   const plans = new Map(older.customRoadmaps.map((c) => [c.id, c]));
-  for (const plan of newer.customRoadmaps) plans.set(plan.id, plan);
+  for (const plan of newer.customRoadmaps) {
+    const prev = plans.get(plan.id);
+    // a device that has not imported the latest share code must not bring the old content back
+    const staleContent = prev && (prev.sharedAt ?? 0) > (plan.sharedAt ?? 0);
+    plans.set(plan.id, staleContent ? withSharedContent(plan, prev) : plan);
+  }
   for (const id of deletedPlanIds) plans.delete(id);
   const customRoadmaps = Array.from(plans.values());
   const activeId = newer.activeCustomRoadmapId ?? older.activeCustomRoadmapId;
@@ -2656,43 +2755,16 @@ export function calculateRoadmapForecast(options: {
 }
 
 /* ============================================================================
-   PRO CREATOR ENTITLEMENT & CUSTOM ROADMAP SHARE / IMPORT CODEC
+   CUSTOM ROADMAP SHARE / IMPORT CODEC
    ============================================================================ */
 
-const PRO_CREATOR_DEMO_KEY_PREFIX = 'nihonmaster_pro_creator_v1:';
 const SHARE_CODE_PREFIX = 'NIHON-';
-
-export function isProCreatorUnlocked(
-  userId?: string | null,
-  userRole?: string | null,
-): boolean {
-  if (userRole === 'ADMIN' || userRole === 'SUPER_ADMIN') return true;
-  if (typeof window === 'undefined') return true;
-  const owner = userId || 'guest';
-  try {
-    // Free Beta: unlocked by default for all users unless explicitly locked ('0') in demo toggle
-    return window.localStorage.getItem(`${PRO_CREATOR_DEMO_KEY_PREFIX}${owner}`) !== '0';
-  } catch {
-    return true;
-  }
-}
-
-export function setProCreatorDemoUnlocked(
-  userId: string | null | undefined,
-  unlocked: boolean,
-): void {
-  if (typeof window === 'undefined') return;
-  const owner = userId || 'guest';
-  try {
-    window.localStorage.setItem(`${PRO_CREATOR_DEMO_KEY_PREFIX}${owner}`, unlocked ? '1' : '0');
-    window.dispatchEvent(new CustomEvent(STAGE_ROADMAP_SYNC_EVENT));
-  } catch {
-    // ignore
-  }
-}
+/** Far above a real roadmap with embedded audio; stops a huge paste from freezing the page. */
+const SHARE_CODE_MAX_LENGTH = 8_000_000;
 
 export function encodeRoadmapShareCode(
   config: CustomRoadmapConfig,
+  sharedAt: number,
   authorName?: string,
   studioLessons?: CustomLesson[],
 ): string {
@@ -2710,7 +2782,9 @@ export function encodeRoadmapShareCode(
       : [];
 
   const payload: Record<string, unknown> = {
-    v: 1,
+    v: 2,
+    i: config.id,
+    at: sharedAt,
     n: config.name,
     l: config.level,
     b: config.textbookId,
@@ -2741,39 +2815,23 @@ export function encodeRoadmapShareCode(
   return `${SHARE_CODE_PREFIX}${b64}`;
 }
 
-export function extractBundledStudioLessonsFromShareCode(rawInput: string): CustomLesson[] {
-  if (!rawInput || typeof rawInput !== 'string') return [];
-  let token = rawInput.trim();
-  const importMatch = token.match(/[?&]import=(NIHON-[A-Za-z0-9_-]+)/);
-  if (importMatch) token = importMatch[1];
-  if (!token.startsWith(SHARE_CODE_PREFIX)) return [];
-  try {
-    const b64Url = token.slice(SHARE_CODE_PREFIX.length);
-    const padded = b64Url
-      .replace(/-/g, '+')
-      .replace(/_/g, '/')
-      .padEnd(Math.ceil(b64Url.length / 4) * 4, '=');
-    const binary = atob(padded);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
-    if (!Array.isArray(parsed.sl)) return [];
-    return parsed.sl.filter(
-      (item): item is CustomLesson =>
-        Boolean(item && typeof item === 'object' && typeof (item as CustomLesson).id === 'string'),
-    );
-  } catch {
-    return [];
-  }
+export interface DecodedRoadmapShare {
+  /** Sanitized roadmap; its id is assigned when the code is imported. */
+  config: CustomRoadmapConfig;
+  /** Custom Studio lessons bundled with the roadmap. */
+  lessons: CustomLesson[];
+  /** Null for v1 codes, which cannot be matched to an earlier import. */
+  sourceId: string | null;
+  sharedAt: number | null;
+  /** Tasks, lessons and lesson entries left out because they were malformed or unsafe. */
+  skipped: number;
 }
 
 export function decodeRoadmapShareCode(
   rawInput: string,
   todayKey = getLocalDateKey(),
-): CustomRoadmapConfig | null {
-  if (!rawInput || typeof rawInput !== 'string') return null;
+): DecodedRoadmapShare | null {
+  if (!rawInput || typeof rawInput !== 'string' || rawInput.length > SHARE_CODE_MAX_LENGTH) return null;
   let token = rawInput.trim();
 
   // If user pasted a full URL containing ?import=NIHON-..., extract the token
@@ -2794,10 +2852,10 @@ export function decodeRoadmapShareCode(
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
-    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
-    return sanitizeSingleCustomConfig(
+    const parsed = asPlainObject(JSON.parse(new TextDecoder().decode(bytes)));
+    if (!parsed || (parsed.v !== 1 && parsed.v !== 2) || typeof parsed.n !== 'string') return null;
+    const config = sanitizeSingleCustomConfig(
       {
-        id: `shared-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         name: parsed.n,
         level: parsed.l,
         textbookId: parsed.b,
@@ -2814,9 +2872,165 @@ export function decodeRoadmapShareCode(
         includeKanaStarter: Boolean(parsed.k),
       },
       todayKey,
-      `shared-${Date.now()}`,
+      'shared-preview',
     );
+    if (!config) return null;
+    const rawLessons: unknown[] = Array.isArray(parsed.sl) ? parsed.sl : [];
+    let skipped = countOverrideTasks(parsed.o) - countOverrideTasks(config.stageOverrides);
+    const lessons: CustomLesson[] = [];
+    for (const raw of rawLessons) {
+      const lesson = sanitizeSharedLesson(raw);
+      if (!lesson) {
+        skipped += 1;
+        continue;
+      }
+      skipped += countLessonEntries(raw) - countLessonEntries(lesson);
+      lessons.push(lesson);
+    }
+    const sourceId =
+      typeof parsed.i === 'string' ? parsed.i.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64) : '';
+    const sharedAt = typeof parsed.at === 'number' && parsed.at > 0 ? parsed.at : 0;
+    const versioned = Boolean(sourceId && sharedAt);
+    return {
+      config,
+      lessons,
+      sourceId: versioned ? sourceId : null,
+      sharedAt: versioned ? sharedAt : null,
+      skipped,
+    };
   } catch {
     return null;
   }
+}
+
+export type SharedImportOutcome = 'created' | 'updated' | 'same' | 'older';
+
+function findImportedPlan(
+  state: UserStageRoadmapState,
+  sourceId: string | null,
+): CustomRoadmapConfig | null {
+  if (!sourceId) return null;
+  return state.customRoadmaps
+    .filter((plan) => plan.sharedSourceId === sourceId)
+    .reduce<CustomRoadmapConfig | null>(
+      (best, plan) => (!best || (plan.sharedAt ?? 0) > (best.sharedAt ?? 0) ? plan : best),
+      null,
+    );
+}
+
+export function previewSharedRoadmapImport(
+  state: UserStageRoadmapState,
+  decoded: DecodedRoadmapShare,
+): SharedImportOutcome {
+  const existing = findImportedPlan(state, decoded.sourceId);
+  if (!existing) return 'created';
+  const incoming = decoded.sharedAt ?? 0;
+  const current = existing.sharedAt ?? 0;
+  if (incoming > current) return 'updated';
+  return incoming === current ? 'same' : 'older';
+}
+
+/** Fixed per source so stage ids (and the progress keyed by them) survive a re-import. */
+function newImportedPlanId(
+  state: UserStageRoadmapState,
+  sourceId: string | null,
+  now: number,
+): string {
+  const stamp = now.toString(36);
+  if (!sourceId) return `shared-${stamp}`;
+  let base = `shared-${sourceId}`;
+  // plan ids are cut to 64 characters, so keep room for the suffix below
+  if (base.length > 50) {
+    let hash = 2166136261;
+    for (let i = 0; i < sourceId.length; i += 1) {
+      hash = Math.imul(hash ^ sourceId.charCodeAt(i), 16777619);
+    }
+    base = `shared-${(hash >>> 0).toString(36)}`;
+  }
+  // a deleted id must not come back: syncing another device would delete it again
+  const taken =
+    (state.deletedPlanIds ?? []).includes(base) ||
+    state.customRoadmaps.some((plan) => plan.id === base);
+  return taken ? `${base}-${stamp}` : base;
+}
+
+/** Adds bundled lessons; a copy already on this device is replaced only by a later edit. */
+function mergeSharedLessons(
+  studio: CustomStudioState,
+  incoming: CustomLesson[],
+): { studio: CustomStudioState; added: number; updated: number } {
+  const editedAt = (lesson: CustomLesson) => Date.parse(lesson.updatedAt) || 0;
+  const current = new Map(studio.lessons.map((lesson) => [lesson.id, lesson]));
+  const added: CustomLesson[] = [];
+  const replaced = new Map<string, CustomLesson>();
+  for (const lesson of new Map(incoming.map((l) => [l.id, l])).values()) {
+    const existing = current.get(lesson.id);
+    if (!existing) added.push(lesson);
+    else if (editedAt(lesson) > editedAt(existing)) replaced.set(lesson.id, lesson);
+  }
+  if (added.length === 0 && replaced.size === 0) return { studio, added: 0, updated: 0 };
+  return {
+    studio: {
+      ...studio,
+      lessons: [...added, ...studio.lessons.map((l) => replaced.get(l.id) ?? l)],
+    },
+    added: added.length,
+    updated: replaced.size,
+  };
+}
+
+export function applySharedRoadmapImport(input: {
+  state: UserStageRoadmapState;
+  studio: CustomStudioState;
+  decoded: DecodedRoadmapShare;
+  now: number;
+}): {
+  outcome: SharedImportOutcome;
+  state: UserStageRoadmapState;
+  studio: CustomStudioState;
+  plan: CustomRoadmapConfig;
+  lessonsAdded: number;
+  lessonsUpdated: number;
+} {
+  const { state, studio, decoded, now } = input;
+  const outcome = previewSharedRoadmapImport(state, decoded);
+  const existing = findImportedPlan(state, decoded.sourceId);
+  const incoming: CustomRoadmapConfig = {
+    ...decoded.config,
+    sharedSourceId: decoded.sourceId ?? undefined,
+    sharedAt: decoded.sharedAt ?? undefined,
+  };
+
+  let plan: CustomRoadmapConfig;
+  if (!existing) {
+    plan = { ...incoming, id: newImportedPlanId(state, decoded.sourceId, now) };
+  } else {
+    plan = outcome === 'updated' ? withSharedContent(existing, incoming) : existing;
+  }
+
+  if (outcome === 'older') {
+    return { outcome, state, studio, plan, lessonsAdded: 0, lessonsUpdated: 0 };
+  }
+
+  const lessons =
+    outcome === 'same'
+      ? { studio, added: 0, updated: 0 }
+      : mergeSharedLessons(studio, decoded.lessons);
+
+  return {
+    outcome,
+    state: {
+      ...state,
+      activeMode: 'custom',
+      customConfig: plan,
+      customRoadmaps: existing
+        ? state.customRoadmaps.map((item) => (item.id === plan.id ? plan : item))
+        : [...state.customRoadmaps, plan],
+      activeCustomRoadmapId: plan.id,
+    },
+    studio: lessons.studio,
+    plan,
+    lessonsAdded: lessons.added,
+    lessonsUpdated: lessons.updated,
+  };
 }

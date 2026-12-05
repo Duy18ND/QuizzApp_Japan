@@ -158,6 +158,125 @@ export function createEmptyStudioState(): CustomStudioState {
   };
 }
 
+type RawRecord = Record<string, unknown>;
+
+function asRecord(raw: unknown): RawRecord | null {
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as RawRecord) : null;
+}
+
+const text = (raw: unknown): string => (typeof raw === 'string' ? raw : '');
+const optionalText = (raw: unknown): string | undefined =>
+  typeof raw === 'string' && raw ? raw : undefined;
+
+function sanitizeEntries<T>(raw: unknown, clean: (item: RawRecord, id: string) => T | null, idPrefix: string): T[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((value, index) => {
+    const item = asRecord(value);
+    const entry = item ? clean(item, text(item.id) || `${idPrefix}-${index}`) : null;
+    return entry ? [entry] : [];
+  });
+}
+
+function sanitizeVocabEntry(v: RawRecord, id: string): CustomVocabEntry | null {
+  const entry = {
+    id,
+    kanji: text(v.kanji),
+    hiragana: text(v.hiragana),
+    hanViet: optionalText(v.hanViet),
+    meaning: text(v.meaning),
+    example: optionalText(v.example),
+  };
+  return (entry.kanji || entry.hiragana) && entry.meaning ? entry : null;
+}
+
+function sanitizeGrammarEntry(g: RawRecord, id: string): CustomGrammarEntry | null {
+  const entry = {
+    id,
+    structure: text(g.structure),
+    meaning: text(g.meaning),
+    usage: optionalText(g.usage),
+    exampleJp: optionalText(g.exampleJp),
+    exampleVi: optionalText(g.exampleVi),
+  };
+  return entry.structure && entry.meaning ? entry : null;
+}
+
+function sanitizeKanjiEntry(k: RawRecord, id: string): CustomKanjiEntry | null {
+  const entry = {
+    id,
+    kanji: text(k.kanji),
+    hanViet: text(k.hanViet),
+    meaning: text(k.meaning),
+    reading: optionalText(k.reading),
+    mnemonic: optionalText(k.mnemonic),
+  };
+  return entry.kanji && entry.meaning ? entry : null;
+}
+
+function sanitizeQuizEntry(q: RawRecord, id: string): CustomQuizEntry | null {
+  const prompt = text(q.prompt);
+  const options = q.options;
+  const correctIndex = q.correctIndex;
+  if (!prompt || !Array.isArray(options) || options.length < 2) return null;
+  if (!options.every((o): o is string => typeof o === 'string')) return null;
+  // a wrong answer key would silently teach the wrong answer, so the question is dropped
+  if (typeof correctIndex !== 'number' || !Number.isInteger(correctIndex)) return null;
+  if (correctIndex < 0 || correctIndex >= options.length) return null;
+  const audio = text(q.audioDataUrl);
+  return {
+    id,
+    prompt,
+    options,
+    correctIndex,
+    explanation: optionalText(q.explanation),
+    speakText: optionalText(q.speakText),
+    // only embedded audio: a remote URL would let the code's author track who opens it
+    audioDataUrl: audio.startsWith('data:') ? audio : undefined,
+    audioFileName: optionalText(q.audioFileName),
+  };
+}
+
+/** Rebuilds a lesson from a share code field by field. Null when nothing usable is left. */
+export function sanitizeSharedLesson(raw: unknown): CustomLesson | null {
+  const lesson = asRecord(raw);
+  if (!lesson) return null;
+  const id = text(lesson.id);
+  const title = text(lesson.title).trim();
+  const kind = lesson.kind;
+  if (!/^[A-Za-z0-9_-]{1,100}$/.test(id) || id === '__proto__' || !title) return null;
+  if (kind !== 'vocab' && kind !== 'grammar' && kind !== 'kanji' && kind !== 'quiz') return null;
+
+  const role = text(lesson.role);
+  const level = text(lesson.level);
+  const clean: CustomLesson = {
+    id,
+    kind,
+    role: Object.hasOwn(CUSTOM_ROLE_META, role) ? (role as CustomLessonRole) : undefined,
+    title,
+    level: level === 'N5' || level === 'N4' || level === 'N3' || level === 'N2' || level === 'N1' ? level : 'N5',
+    description: optionalText(lesson.description),
+    createdAt: text(lesson.createdAt) || new Date(0).toISOString(),
+    updatedAt: text(lesson.updatedAt) || new Date(0).toISOString(),
+  };
+  if (kind === 'vocab') clean.vocabItems = sanitizeEntries(lesson.vocabItems, sanitizeVocabEntry, id);
+  if (kind === 'grammar') clean.grammarItems = sanitizeEntries(lesson.grammarItems, sanitizeGrammarEntry, id);
+  if (kind === 'kanji') clean.kanjiItems = sanitizeEntries(lesson.kanjiItems, sanitizeKanjiEntry, id);
+  if (kind === 'quiz') clean.quizItems = sanitizeEntries(lesson.quizItems, sanitizeQuizEntry, id);
+  return countLessonEntries(clean) > 0 ? clean : null;
+}
+
+export function countLessonEntries(raw: unknown): number {
+  const lesson = asRecord(raw);
+  if (!lesson) return 0;
+  const items = {
+    vocab: lesson.vocabItems,
+    grammar: lesson.grammarItems,
+    kanji: lesson.kanjiItems,
+    quiz: lesson.quizItems,
+  }[text(lesson.kind) as CustomLessonKind];
+  return Array.isArray(items) ? items.length : 0;
+}
+
 function sanitizeStudioState(raw: unknown): CustomStudioState {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return createEmptyStudioState();
