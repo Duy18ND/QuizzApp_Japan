@@ -68,12 +68,18 @@ begin
   loop
     v_attempt := v_attempt + 1;
 
+    -- chỉ ghi khi nội dung đổi: mở lại hộp chia sẻ mà không sửa gì thì học viên không bị báo bản mới
     update public.shared_roadmaps
        set payload = p_payload,
            updated_at = now()
      where owner_id = v_uid
        and source_id = v_source
-    returning code into v_code;
+       and (payload - 'at') is distinct from (p_payload - 'at');
+
+    select code into v_code
+      from public.shared_roadmaps
+     where owner_id = v_uid
+       and source_id = v_source;
     if v_code is not null then
       return v_code;
     end if;
