@@ -75,7 +75,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ doc }) => {
           <section className="space-y-1.5">
             <h2 className="text-base font-semibold text-fg">3. Quyền kiểm soát dữ liệu của người dùng</h2>
             <p className="text-muted">
-              Bạn có toàn quyền xuất bản sao lưu JSON, đặt lại tiến độ học tập ngay trong trang{' '}
+              Bạn có toàn quyền quản lý lịch học, đặt lại tiến độ học tập ngay trong trang{' '}
               <Link to="/settings" className="font-medium text-primary-fg underline underline-offset-2">
                 Cài đặt
               </Link>

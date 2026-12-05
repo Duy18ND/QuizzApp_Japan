@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getInMemoryQuizHistory, setInMemoryQuizHistory } from './cloudProgressWriter';
 import { recordStudyCompletion } from './notificationService';
-import { recordDailyStageSkillActivity } from './stageRoadmapService';
 import {
   getActiveAuthenticatedUserId,
   isSupabaseAccountUuid,
@@ -113,6 +112,7 @@ export async function recordQuizAttempt(
 
   // Record daily stage skill activity (supports both authenticated and guest sessions).
   // Require >= 70% accuracy for main Quiz attempts so learners read & understand before clearing!
+  const { recordDailyStageSkillActivity } = await import('./stageRoadmapService');
   const qt = (input.quizType || '').toLowerCase();
   const totalQ = Math.max(1, Math.round(input.totalQuestions));
   const accuracy = Math.max(0, input.score) / totalQ;

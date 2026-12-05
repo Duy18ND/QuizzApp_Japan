@@ -18,7 +18,7 @@ import {
   saveStudySchedule,
 } from './notificationService';
 import { isSupabaseAccountUuid } from './sessionScope';
-import { notifyDeviceDataChanged } from './deviceSyncEvents';
+import { DAILY_STAGE_ACTIVITY_SYNC_EVENT, notifyDeviceDataChanged } from './deviceSyncEvents';
 import { stableJson } from './deviceSyncMerge';
 import { supabase } from './supabaseClient';
 import { syncWebPushScheduleToCloud } from './pwaReminderService';
@@ -304,7 +304,7 @@ export interface CurriculumTaskPreset {
 }
 
 export const STAGE_ROADMAP_SYNC_EVENT = 'nihonmaster:stage-roadmap-sync';
-export const DAILY_STAGE_ACTIVITY_SYNC_EVENT = 'nihonmaster:daily-stage-activity-sync';
+export { DAILY_STAGE_ACTIVITY_SYNC_EVENT };
 
 const STORAGE_KEY_PREFIX = 'nihonmaster_stage_roadmap_v1:';
 const DAILY_ACTIVITY_KEY_PREFIX = 'nihonmaster_daily_stage_activity_v1:';

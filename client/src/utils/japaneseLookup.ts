@@ -5,6 +5,9 @@ import type { FuriganaSegment, JLPTReadingPassage } from '../data/jlpt/jlptDatas
 import kanjiDatasetRaw from '../data/kanji/kanjiDataset.json';
 import { unit1Data } from '../data/n3/unit1';
 import type { KanjiItem } from '../types/kanji';
+import { containsJapanese, extractCleanSelection } from './japaneseTextDom';
+
+export { containsJapanese, extractCleanSelection };
 
 export interface LookupVocabMatch {
   word: string;
@@ -81,14 +84,9 @@ interface GrammarPatternRule {
 }
 
 const KANJI_CHAR_RE = /[\u4e00-\u9faf\u3400-\u4dbf]/;
-const JAPANESE_CHAR_RE = /[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FAF\u3400-\u4DBF々ヶ]/;
 const SENTENCE_END_CHARS = new Set(['。', '！', '？']);
 const CLOSING_QUOTES = new Set(['」', '』', '）', ')']);
 const PURE_PUNCT_RE = /^[\s。、．，,.!?！？「」『』（）()【】・〜~ー\-—…]+$/;
-
-export function containsJapanese(text: string): boolean {
-  return JAPANESE_CHAR_RE.test(text);
-}
 
 /* -------------------------------------------------------------------------- */
 /* 1. Built-in N5-N3 Essential Dictionary & Sino-Vietnamese Kanji Map          */
@@ -1088,43 +1086,3 @@ export async function translateJapaneseToVietnamese(
   }
 }
 
-/* -------------------------------------------------------------------------- */
-/* 6. Clean Range Extraction (Strips <rt>/<rp> & Captures Ruby Context)        */
-/* -------------------------------------------------------------------------- */
-
-export function extractCleanSelection(selection: Selection): {
-  text: string;
-  rubyMap: Record<string, string>;
-  rect: DOMRect | null;
-} {
-  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-    return { text: '', rubyMap: {}, rect: null };
-  }
-
-  const range = selection.getRangeAt(0);
-  const rect = range.getBoundingClientRect();
-  if (!rect || (rect.width === 0 && rect.height === 0)) {
-    return { text: '', rubyMap: {}, rect: null };
-  }
-
-  const fragment = range.cloneContents();
-  const rubyMap: Record<string, string> = {};
-
-  // Capture any intact <ruby> base -> <rt> mappings inside selection before stripping <rt>
-  fragment.querySelectorAll('ruby').forEach((rubyEl) => {
-    const rtEl = rubyEl.querySelector('rt');
-    const rtText = rtEl?.textContent?.trim();
-    const clonedRuby = rubyEl.cloneNode(true) as HTMLElement;
-    clonedRuby.querySelectorAll('rt, rp').forEach((n) => n.remove());
-    const baseText = clonedRuby.textContent?.trim();
-    if (baseText && rtText) {
-      rubyMap[baseText] = rtText;
-    }
-  });
-
-  // Remove <rt> and <rp> completely so copied/translated Japanese contains zero interleaved furigana
-  fragment.querySelectorAll('rt, rp').forEach((el) => el.remove());
-
-  const cleanText = (fragment.textContent || '').replace(/\s+/g, ' ').trim();
-  return { text: cleanText, rubyMap, rect };
-}

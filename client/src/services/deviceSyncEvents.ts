@@ -25,3 +25,4 @@ export function markUiChoice(name: UiChoiceName): void {
 
 export const HIGH_SCORE_KEY = 'nihonmaster_minigame_highscores_v1';
 export const HIGH_SCORE_SYNC_EVENT = 'nihonmaster:minigame-highscores-sync';
+export const DAILY_STAGE_ACTIVITY_SYNC_EVENT = 'nihonmaster:daily-stage-activity-sync';

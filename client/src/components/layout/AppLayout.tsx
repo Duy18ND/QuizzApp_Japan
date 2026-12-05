@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import {
   Gamepad2,
@@ -25,23 +25,21 @@ import {
   subscribeAndSyncWebPush,
 } from '../../services/pwaReminderService';
 import {
-  getEffectiveReminderSettings,
-  isDailyEnforcementPending,
-  loadStageRoadmapState,
-} from '../../services/stageRoadmapService';
-import {
   hasDismissedLevelModal,
   markLevelModalDismissed,
   OPEN_LEVEL_MODAL_EVENT,
 } from '../../services/userLevelService';
 import { JapaneseLookupProvider } from '../common/JapaneseLookupPopover';
-import { LevelSelectionModal } from '../settings/LevelSelectionModal';
 import { Badge, LoadingState } from '../ui';
 import { buttonStyles } from '../ui/styles';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { ClickEffect } from './ClickEffect';
 import { JapaneseLandscapeBg } from './JapaneseLandscapeBg';
 import { SakuraContactFloating } from './SakuraContactFloating';
+
+const LevelSelectionModal = lazy(() =>
+  import('../settings/LevelSelectionModal').then((m) => ({ default: m.LevelSelectionModal })),
+);
 
 const ADMIN_ROLE_BADGE_TONE = {
   SUPER_ADMIN: 'sakura',
@@ -98,22 +96,32 @@ export const AppLayout: React.FC = () => {
     if (status !== 'authenticated' || !user?.id || !isWebPushConfigured()) return;
     if (getBrowserNotificationPermission() !== 'granted') return;
 
-    const rmState = loadStageRoadmapState(user.id);
-    const effective = getEffectiveReminderSettings(rmState);
-    const todayKey = getLocalDateKey();
-    const enforcement = isDailyEnforcementPending(
-      rmState,
-      getTodayOnlineSeconds(todayKey, user.id),
+    let cancelled = false;
+    const userId = user.id;
+    void import('../../services/stageRoadmapService').then(
+      ({ loadStageRoadmapState, getEffectiveReminderSettings, isDailyEnforcementPending }) => {
+        if (cancelled) return;
+        const rmState = loadStageRoadmapState(userId);
+        const effective = getEffectiveReminderSettings(rmState);
+        const todayKey = getLocalDateKey();
+        const enforcement = isDailyEnforcementPending(
+          rmState,
+          getTodayOnlineSeconds(todayKey, userId),
+        );
+        void subscribeAndSyncWebPush({
+          userId,
+          notificationsEnabled: rmState.notificationsEnabled,
+          reminderTime: effective.reminderTime,
+          repeatIntervalMinutes: effective.repeatIntervalMinutes,
+          studyWeekdays: effective.studyWeekdays,
+          dailyMinutesTarget: effective.dailyMinutesTarget,
+          lastCompletedDate: enforcement.isCompletedToday ? todayKey : null,
+        });
+      },
     );
-    void subscribeAndSyncWebPush({
-      userId: user.id,
-      notificationsEnabled: rmState.notificationsEnabled,
-      reminderTime: effective.reminderTime,
-      repeatIntervalMinutes: effective.repeatIntervalMinutes,
-      studyWeekdays: effective.studyWeekdays,
-      dailyMinutesTarget: effective.dailyMinutesTarget,
-      lastCompletedDate: enforcement.isCompletedToday ? todayKey : null,
-    });
+    return () => {
+      cancelled = true;
+    };
   }, [status, user?.id]);
 
   // Opening the app (or coming back to it) stops "nhắc lại đến khi mở app" reminders on the server
@@ -359,14 +367,18 @@ export const AppLayout: React.FC = () => {
         </nav>
       )}
 
-      <LevelSelectionModal
-        open={levelModalOpen}
-        onClose={() => setManualLevelModalOpen(false)}
-        onDismissWithoutSelection={() => {
-          markLevelModalDismissed(user?.id, true);
-          setDismissedScope(currentLevelScope);
-        }}
-      />
+      {levelModalOpen && (
+        <Suspense fallback={null}>
+          <LevelSelectionModal
+            open={levelModalOpen}
+            onClose={() => setManualLevelModalOpen(false)}
+            onDismissWithoutSelection={() => {
+              markLevelModalDismissed(user?.id, true);
+              setDismissedScope(currentLevelScope);
+            }}
+          />
+        </Suspense>
+      )}
       <SakuraContactFloating />
     </div>
   );

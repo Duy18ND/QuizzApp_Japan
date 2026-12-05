@@ -15,7 +15,7 @@ import type {
   StageTask,
 } from './stageRoadmapService';
 import type { StudyLevel } from './userLevelService';
-import { resolveActiveVocabTextbook } from '../data/vocabTextbooks';
+import { resolveActiveVocabTextbook } from '../data/vocabTextbookMeta';
 
 export const AI_ROADMAP_SCHEMA_VERSION = 1;
 

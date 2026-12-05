@@ -28,9 +28,9 @@ import {
   CardLink,
   PageContainer,
   ProgressBar,
-  QuizHistoryCard,
   useToast,
 } from '../components/ui';
+import { QuizHistoryCard } from '../components/ui/QuizHistoryCard';
 import { buttonStyles } from '../components/ui/styles';
 import { useAuth } from '../context/auth-context';
 import {

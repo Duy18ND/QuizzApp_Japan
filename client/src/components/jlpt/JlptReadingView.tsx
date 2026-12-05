@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpenText, RotateCcw } from 'lucide-react';
 import { useAuth } from '../../context/auth-context';
 import { cn } from '../../lib/cn';
@@ -81,6 +81,117 @@ export const JlptReadingView: React.FC<JlptReadingViewProps> = ({
     registerPassageSentences(interactiveParagraphs);
   }, [interactiveParagraphs]);
 
+  const handleSelectOption = useCallback(
+    (qIndex: number, optIdx: number) => {
+      if (!currentPassage) return;
+      const q = currentPassage.questions[qIndex];
+      if (!q) return;
+
+      if (isControlled) {
+        if (revealAll) return;
+        onControlledAnswer(q.id, optIdx);
+        return;
+      }
+
+      if (localAnswers[q.id] !== undefined) return;
+      const nextAnswers = { ...localAnswers, [q.id]: optIdx };
+      setLocalAnswers(nextAnswers);
+
+      if (optIdx !== q.correctIndex) {
+        onRecordMistake({
+          grammarId: moduleMeta.mistakeGrammarId,
+          questionId: q.id,
+          userAnswer: q.options[optIdx],
+          correctAnswer: q.options[q.correctIndex],
+          errorType: moduleMeta.errorType,
+          prompt: `[${currentPassage.title}] ${q.prompt}`,
+          categoryLabel: moduleMeta.categoryLabel,
+          practicePath: `/jlpt/${moduleMeta.id}?level=${currentPassage.level}`,
+          explanation: q.explanation,
+          level: currentPassage.level,
+          options: [...q.options],
+        });
+      }
+
+      const allAnswered = currentPassage.questions.every((item) => nextAnswers[item.id] !== undefined);
+      if (allAnswered && !recordedPassagesRef.current.has(currentPassage.id)) {
+        recordedPassagesRef.current.add(currentPassage.id);
+        markJlptItemDone(user?.id, 'reading', currentPassage.id);
+        const durationSeconds =
+          passageStartRef.current > 0
+            ? Math.max(1, Math.round((Date.now() - passageStartRef.current) / 1000))
+            : 0;
+        const scoreCount = currentPassage.questions.filter(
+          (item) => nextAnswers[item.id] === item.correctIndex,
+        ).length;
+        const passageMistakes = currentPassage.questions
+          .map((item, idx) => {
+            const picked = nextAnswers[item.id];
+            if (picked === undefined) return null;
+            return {
+              id: `${moduleMeta.mistakeGrammarId}_${item.id}_${idx}`,
+              grammarId: moduleMeta.mistakeGrammarId,
+              questionId: item.id,
+              prompt: `[${currentPassage.title}] ${item.prompt}`,
+              userAnswer: item.options[picked],
+              isCorrect: picked === item.correctIndex,
+              correctAnswer: item.options[item.correctIndex],
+              explanation: item.explanation,
+              options: [...item.options],
+              level: currentPassage.level,
+              categoryLabel: `${moduleMeta.categoryLabel} · ${currentPassage.title}`,
+              practicePath: `/jlpt/${moduleMeta.id}?level=${currentPassage.level}`,
+            };
+          })
+          .filter((m): m is NonNullable<typeof m> => m !== null);
+
+        void recordQuizAttempt(
+          {
+            quizType: `jlpt-${moduleMeta.id}`,
+            level: currentPassage.level,
+            score: scoreCount,
+            totalQuestions: Math.max(1, currentPassage.questions.length),
+            durationSeconds,
+            mistakesJson: passageMistakes,
+          },
+          user?.id,
+        ).then(() => {
+          if (retryAttemptId) {
+            clearAttemptMistakeGroup(retryAttemptId, user?.id);
+          }
+        });
+      }
+    },
+    [
+      currentPassage,
+      isControlled,
+      localAnswers,
+      moduleMeta.categoryLabel,
+      moduleMeta.errorType,
+      moduleMeta.id,
+      moduleMeta.mistakeGrammarId,
+      onControlledAnswer,
+      onRecordMistake,
+      retryAttemptId,
+      revealAll,
+      user?.id,
+    ],
+  );
+
+  const handleResetPassage = useCallback(() => {
+    if (!currentPassage) return;
+    recordedPassagesRef.current.delete(currentPassage.id);
+    passageStartRef.current = Date.now();
+    setLocalAnswers((prev) => {
+      const next = { ...prev };
+      currentPassage.questions.forEach((q) => {
+        delete next[q.id];
+      });
+      return next;
+    });
+    setShowSupport(false);
+  }, [currentPassage]);
+
   if (passages.length === 0 || !currentPassage) {
     return (
       <EmptyState
@@ -96,99 +207,6 @@ export const JlptReadingView: React.FC<JlptReadingViewProps> = ({
 
   const answeredCount = passage.questions.filter((q) => answers[q.id] !== undefined).length;
   const correctCount = passage.questions.filter((q) => answers[q.id] === q.correctIndex).length;
-
-  const handleSelectOption = (qIndex: number, optIdx: number) => {
-    const q = passage.questions[qIndex];
-    if (!q) return;
-
-    if (isControlled) {
-      if (revealAll) return;
-      onControlledAnswer(q.id, optIdx);
-      return;
-    }
-
-    if (localAnswers[q.id] !== undefined) return;
-    const nextAnswers = { ...localAnswers, [q.id]: optIdx };
-    setLocalAnswers(nextAnswers);
-
-    if (optIdx !== q.correctIndex) {
-      onRecordMistake({
-        grammarId: moduleMeta.mistakeGrammarId,
-        questionId: q.id,
-        userAnswer: q.options[optIdx],
-        correctAnswer: q.options[q.correctIndex],
-        errorType: moduleMeta.errorType,
-        prompt: `[${passage.title}] ${q.prompt}`,
-        categoryLabel: moduleMeta.categoryLabel,
-        practicePath: `/jlpt/${moduleMeta.id}?level=${passage.level}`,
-        explanation: q.explanation,
-        level: passage.level,
-        options: [...q.options],
-      });
-    }
-
-    const allAnswered = passage.questions.every((item) => nextAnswers[item.id] !== undefined);
-    if (allAnswered && !recordedPassagesRef.current.has(passage.id)) {
-      recordedPassagesRef.current.add(passage.id);
-      markJlptItemDone(user?.id, 'reading', passage.id);
-      const durationSeconds =
-        passageStartRef.current > 0
-          ? Math.max(1, Math.round((Date.now() - passageStartRef.current) / 1000))
-          : 0;
-      const scoreCount = passage.questions.filter(
-        (item) => nextAnswers[item.id] === item.correctIndex,
-      ).length;
-      const passageMistakes = passage.questions
-        .map((item, idx) => {
-          const picked = nextAnswers[item.id];
-          if (picked === undefined) return null;
-          return {
-            id: `${moduleMeta.mistakeGrammarId}_${item.id}_${idx}`,
-            grammarId: moduleMeta.mistakeGrammarId,
-            questionId: item.id,
-            prompt: `[${passage.title}] ${item.prompt}`,
-            userAnswer: item.options[picked],
-            isCorrect: picked === item.correctIndex,
-            correctAnswer: item.options[item.correctIndex],
-            explanation: item.explanation,
-            options: [...item.options],
-            level: passage.level,
-            categoryLabel: `${moduleMeta.categoryLabel} · ${passage.title}`,
-            practicePath: `/jlpt/${moduleMeta.id}?level=${passage.level}`,
-          };
-        })
-        .filter((m): m is NonNullable<typeof m> => m !== null);
-
-      void recordQuizAttempt(
-        {
-          quizType: `jlpt-${moduleMeta.id}`,
-          level: passage.level,
-          score: scoreCount,
-          totalQuestions: Math.max(1, passage.questions.length),
-          durationSeconds,
-          mistakesJson: passageMistakes,
-        },
-        user?.id,
-      ).then(() => {
-        if (retryAttemptId) {
-          clearAttemptMistakeGroup(retryAttemptId, user?.id);
-        }
-      });
-    }
-  };
-
-  const handleResetPassage = () => {
-    recordedPassagesRef.current.delete(passage.id);
-    passageStartRef.current = Date.now();
-    setLocalAnswers((prev) => {
-      const next = { ...prev };
-      passage.questions.forEach((q) => {
-        delete next[q.id];
-      });
-      return next;
-    });
-    setShowSupport(false);
-  };
 
   return (
     <div className="space-y-4">

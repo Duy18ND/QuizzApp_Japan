@@ -11,13 +11,8 @@ import { useLocation } from 'react-router-dom';
 import { BookOpen, Languages, LoaderCircle, Sparkles, Volume2, X } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { Badge, IconButton } from '../ui';
-import {
-  analyzeJapaneseText,
-  containsJapanese,
-  extractCleanSelection,
-  translateJapaneseToVietnamese,
-  type TranslationResult,
-} from '../../utils/japaneseLookup';
+import type { JapaneseAnalysisResult, TranslationResult } from '../../utils/japaneseLookup';
+import { containsJapanese, extractCleanSelection } from '../../utils/japaneseTextDom';
 import {
   JapaneseLookupContext,
   useJapaneseLookup,
@@ -326,6 +321,21 @@ interface PopoverViewProps {
   onPointerLeave: () => void;
 }
 
+type JapaneseLookupModule = typeof import('../../utils/japaneseLookup');
+let cachedLookupModule: JapaneseLookupModule | null = null;
+let lookupModulePromise: Promise<JapaneseLookupModule> | null = null;
+
+function loadJapaneseLookupModule(): Promise<JapaneseLookupModule> {
+  if (cachedLookupModule) return Promise.resolve(cachedLookupModule);
+  if (!lookupModulePromise) {
+    lookupModulePromise = import('../../utils/japaneseLookup').then((mod) => {
+      cachedLookupModule = mod;
+      return mod;
+    });
+  }
+  return lookupModulePromise;
+}
+
 export const JapaneseLookupPopover: React.FC<PopoverViewProps> = ({
   target,
   onClose,
@@ -339,12 +349,24 @@ export const JapaneseLookupPopover: React.FC<PopoverViewProps> = ({
     target.initialScope === 'sentence' && hasDistinctSentence ? 'sentence' : 'phrase',
   );
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [lookupMod, setLookupMod] = useState<JapaneseLookupModule | null>(() => cachedLookupModule);
   const [translationState, setTranslationState] = useState<{
     key: string;
     result: TranslationResult;
   } | null>(null);
   const popoverRef = useRef<HTMLDivElement>(null);
   const [coords, setCoords] = useState<{ top: number; left: number }>({ top: -9999, left: -9999 });
+
+  useEffect(() => {
+    if (lookupMod) return;
+    let active = true;
+    void loadJapaneseLookupModule().then((mod) => {
+      if (active) setLookupMod(mod);
+    });
+    return () => {
+      active = false;
+    };
+  }, [lookupMod]);
 
   const activeText =
     scope === 'sentence' && target.sentenceText ? target.sentenceText : target.text;
@@ -356,15 +378,23 @@ export const JapaneseLookupPopover: React.FC<PopoverViewProps> = ({
     [scope, target.sentenceRubyMap, target.rubyMap],
   );
 
-  const analysis = useMemo(
-    () =>
-      analyzeJapaneseText(activeText, {
-        rubyMap: activeRubyMap,
-        sentenceContext: target.sentenceText || activeText,
-        passageVocab: target.passageVocab,
-      }),
-    [activeText, activeRubyMap, target.sentenceText, target.passageVocab],
-  );
+  const analysis = useMemo<JapaneseAnalysisResult>(() => {
+    if (!lookupMod) {
+      return {
+        surface: activeText,
+        reading: '',
+        romaji: '',
+        vocabMatches: [],
+        kanjiMatches: [],
+        grammarMatches: [],
+      };
+    }
+    return lookupMod.analyzeJapaneseText(activeText, {
+      rubyMap: activeRubyMap,
+      sentenceContext: target.sentenceText || activeText,
+      passageVocab: target.passageVocab,
+    });
+  }, [lookupMod, activeText, activeRubyMap, target.sentenceText, target.passageVocab]);
 
   const requestKey = `${scope}:${activeText}`;
   const translation = translationState?.key === requestKey ? translationState.result : null;
@@ -380,14 +410,19 @@ export const JapaneseLookupPopover: React.FC<PopoverViewProps> = ({
           ? target.sentenceTranslation
           : undefined;
 
-    void translateJapaneseToVietnamese(activeText, {
-      sentenceTranslation: sentenceHint,
-      passageVocab: target.passageVocab,
-      signal: controller.signal,
-    }).then((res) => {
-      if (!controller.signal.aborted) {
-        setTranslationState({ key: requestKey, result: res });
-      }
+    void loadJapaneseLookupModule().then((mod) => {
+      if (controller.signal.aborted) return;
+      return mod
+        .translateJapaneseToVietnamese(activeText, {
+          sentenceTranslation: sentenceHint,
+          passageVocab: target.passageVocab,
+          signal: controller.signal,
+        })
+        .then((res) => {
+          if (!controller.signal.aborted) {
+            setTranslationState({ key: requestKey, result: res });
+          }
+        });
     });
 
     return () => controller.abort();
