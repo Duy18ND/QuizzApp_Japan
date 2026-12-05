@@ -21,6 +21,7 @@ import { isSupabaseAccountUuid } from './sessionScope';
 import { DAILY_STAGE_ACTIVITY_SYNC_EVENT, notifyDeviceDataChanged } from './deviceSyncEvents';
 import { stableJson } from './deviceSyncMerge';
 import { supabase } from './supabaseClient';
+import { isShortShareCode } from './sharedRoadmapService';
 import { syncWebPushScheduleToCloud } from './pwaReminderService';
 import type { KanjiProgressEntry, QuizHistoryAttemptEntry } from './cloudProgressWriter';
 import {
@@ -269,6 +270,8 @@ export interface CustomRoadmapConfig {
   sharedSourceId?: string;
   /** Share time of the last imported code; a later one carries newer content. */
   sharedAt?: number;
+  /** Short server code the roadmap was imported with; used to look for updates. */
+  sharedCode?: string;
 }
 
 export interface StageCompletionRecord {
@@ -625,6 +628,7 @@ function sanitizeSingleCustomConfig(
       typeof c.sharedAt === 'number' && Number.isFinite(c.sharedAt) && c.sharedAt > 0
         ? c.sharedAt
         : undefined,
+    sharedCode: isShortShareCode(c.sharedCode) ? c.sharedCode : undefined,
   };
 }
 
@@ -738,6 +742,7 @@ function withSharedContent(
     ...content,
     id: personal.id,
     sharedSourceId: personal.sharedSourceId,
+    sharedCode: content.sharedCode ?? personal.sharedCode,
     startDate: personal.startDate,
     studyWeekdays: personal.studyWeekdays,
     reminderTime: personal.reminderTime,
@@ -2762,12 +2767,12 @@ const SHARE_CODE_PREFIX = 'NIHON-';
 /** Far above a real roadmap with embedded audio; stops a huge paste from freezing the page. */
 const SHARE_CODE_MAX_LENGTH = 8_000_000;
 
-export function encodeRoadmapShareCode(
+export function buildRoadmapSharePayload(
   config: CustomRoadmapConfig,
   sharedAt: number,
   authorName?: string,
   studioLessons?: CustomLesson[],
-): string {
+): Record<string, unknown> {
   // Collect any Custom Studio lessons referenced inside stageOverrides (/studio?lesson=... or /games?customLesson=...)
   const referencedLessonIds = new Set<string>();
   for (const ov of Object.values(config.stageOverrides ?? {})) {
@@ -2802,6 +2807,11 @@ export function encodeRoadmapShareCode(
   if (bundledLessons.length > 0) {
     payload.sl = bundledLessons;
   }
+  return payload;
+}
+
+/** The long, self-contained code: the payload itself, base64url encoded. */
+export function encodeRoadmapShareCode(payload: Record<string, unknown>): string {
   const json = JSON.stringify(payload);
   const bytes = new TextEncoder().encode(json);
   let binary = '';
@@ -2852,7 +2862,20 @@ export function decodeRoadmapShareCode(
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
-    const parsed = asPlainObject(JSON.parse(new TextDecoder().decode(bytes)));
+    return decodeRoadmapSharePayload(JSON.parse(new TextDecoder().decode(bytes)), todayKey);
+  } catch {
+    return null;
+  }
+}
+
+/** Validates a share payload, whether it came inside a long code or from the server. */
+export function decodeRoadmapSharePayload(
+  raw: unknown,
+  todayKey = getLocalDateKey(),
+  sharedCode?: string,
+): DecodedRoadmapShare | null {
+  try {
+    const parsed = asPlainObject(raw);
     if (!parsed || (parsed.v !== 1 && parsed.v !== 2) || typeof parsed.n !== 'string') return null;
     const config = sanitizeSingleCustomConfig(
       {
@@ -2870,6 +2893,7 @@ export function decodeRoadmapShareCode(
         chunkTitles: parsed.c,
         authorName: parsed.a,
         includeKanaStarter: Boolean(parsed.k),
+        sharedCode,
       },
       todayKey,
       'shared-preview',
@@ -3005,7 +3029,10 @@ export function applySharedRoadmapImport(input: {
   if (!existing) {
     plan = { ...incoming, id: newImportedPlanId(state, decoded.sourceId, now) };
   } else {
-    plan = outcome === 'updated' ? withSharedContent(existing, incoming) : existing;
+    plan =
+      outcome === 'updated'
+        ? withSharedContent(existing, incoming)
+        : { ...existing, sharedCode: incoming.sharedCode ?? existing.sharedCode };
   }
 
   if (outcome === 'older') {

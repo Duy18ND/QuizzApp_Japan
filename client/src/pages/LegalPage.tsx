@@ -62,6 +62,7 @@ export const LegalPage: React.FC<LegalPageProps> = ({ doc }) => {
               <li>Thông tin tài khoản cơ bản: địa chỉ email, tên hiển thị và mã định danh tài khoản.</li>
               <li>Tiến độ học tập: từ vựng đánh dấu sao, câu làm sai, tiến độ Kanji/Ngữ pháp, lịch sử làm bài Quiz/JLPT, chuỗi ngày học và thời gian học hằng ngày.</li>
               <li>Tùy chọn cá nhân: trình độ JLPT mục tiêu, giáo trình đang học, giao diện Sáng/Tối và lịch nhắc học.</li>
+              <li>Lộ trình bạn chia sẻ bằng mã ngắn (kèm bài tự soạn và tên hiển thị): lưu trên máy chủ để người có mã tải về, và bị xóa khi bạn ngừng chia sẻ.</li>
             </ul>
           </section>
 
